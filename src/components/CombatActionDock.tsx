@@ -1,0 +1,306 @@
+"use client";
+
+import React, { useMemo } from "react";
+import {
+  EyeOff,
+  FastForward,
+  Flame,
+  FlaskConical,
+  Footprints,
+  Heart,
+  Shield,
+  Swords,
+  Wind,
+} from "lucide-react";
+import { getWeaponRangeInfo, tileDistanceFt } from "@/lib/battlemap";
+import { isPlayerTurnActive, normalizeEconomy } from "@/lib/combatEngine";
+import { Character, CombatState } from "@/types/game";
+
+interface CombatActionDockProps {
+  combat: CombatState;
+  character: Character;
+  selectedTargetId: string | null;
+  disabled: boolean;
+  onWeaponAttack: (targetId?: string, reckless?: boolean) => void;
+  onCombatMove: (
+    move: "dodge" | "disengage" | "dash" | "hide" | "second_wind" | "rage" | "potion"
+  ) => void;
+  onToggleCover: () => void;
+  onEndTurn: () => void;
+}
+
+export function CombatActionDock({
+  combat,
+  character,
+  selectedTargetId,
+  disabled,
+  onWeaponAttack,
+  onCombatMove,
+  onToggleCover,
+  onEndTurn,
+}: CombatActionDockProps) {
+  const livingEnemies = useMemo(
+    () => combat.combatants.filter((c) => c.kind === "enemy" && c.currentHp > 0),
+    [combat.combatants]
+  );
+
+  const activeTarget = useMemo(() => {
+    if (selectedTargetId) {
+      const found = livingEnemies.find((e) => e.id === selectedTargetId);
+      if (found) return found;
+    }
+    return livingEnemies[0] || null;
+  }, [livingEnemies, selectedTargetId]);
+
+  if (!combat.active) return null;
+
+  const econ = normalizeEconomy(combat.actionEconomy, character.speed || 30);
+  const myTurn = isPlayerTurnActive(combat);
+  const locked = disabled || !myTurn;
+
+  const playerUnit = combat.combatants.find((c) => c.kind === "player");
+  const weapon = character.inventory.find((i) => i.type === "weapon" && i.equipped);
+  const weaponName = weapon?.name || "Arma";
+  const weaponRange = getWeaponRangeInfo(weapon);
+  const hasGridCoords =
+    playerUnit &&
+    activeTarget &&
+    typeof playerUnit.x === "number" &&
+    typeof playerUnit.y === "number" &&
+    typeof activeTarget.x === "number" &&
+    typeof activeTarget.y === "number";
+  const targetDistFt = hasGridCoords
+    ? tileDistanceFt(
+        { x: playerUnit.x!, y: playerUnit.y! },
+        { x: activeTarget.x!, y: activeTarget.y! }
+      )
+    : null;
+  const maxWeaponFt =
+    weaponRange.isRanged || weaponRange.isThrown
+      ? weaponRange.longFt
+      : weaponRange.meleeFt;
+  const targetInRange = targetDistFt === null ? true : targetDistFt <= maxWeaponFt;
+  const hasPotion = character.inventory.some((i) => i.type === "consumable");
+  const cls = character.className.toLowerCase();
+  const isRogue = cls.includes("pícaro") || cls.includes("picaro");
+  const isFighter = cls.includes("guerrero");
+  const isBarbarian = cls.includes("bárbaro") || cls.includes("barbaro");
+
+  const turnCompleteHint = econ.actionUsed && (econ.bonusActionUsed || (!isRogue && !isFighter && !isBarbarian && !hasPotion));
+
+  return (
+    <div className="liquid-glass mx-auto mb-2.5 w-full max-w-3xl rounded-2xl border-amber-400/35 px-3.5 py-2.5">
+      {/* Row 1: Strict Enforced 5e Action Economy Orbs + End Turn */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-400/15 pb-2">
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <span
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 font-mono font-bold ${
+              econ.actionUsed
+                ? "border-stone-800 bg-black/30 text-stone-500 line-through"
+                : "border-emerald-400/45 bg-emerald-500/15 text-emerald-200"
+            }`}
+          >
+            ● Acción {econ.actionUsed ? "0" : "1"}
+          </span>
+          <span
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 font-mono font-bold ${
+              econ.bonusActionUsed
+                ? "border-stone-800 bg-black/30 text-stone-500 line-through"
+                : "border-[#e6be72]/50 bg-amber-500/15 text-[#f4d48c]"
+            }`}
+          >
+            ▲ Bonus {econ.bonusActionUsed ? "0" : "1"}
+          </span>
+          <span
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 font-mono font-bold ${
+              econ.movementFtRemaining < 5
+                ? "border-stone-800 bg-black/30 text-stone-500 line-through"
+                : "border-sky-400/45 bg-sky-500/15 text-sky-200"
+            }`}
+          >
+            👣 {econ.movementFtRemaining} pies ({Math.floor(econ.movementFtRemaining / 5)} cas.)
+          </span>
+          <span
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 font-mono font-bold ${
+              econ.reactionUsed
+                ? "border-stone-800 bg-black/30 text-stone-500 line-through"
+                : "border-purple-400/40 bg-purple-500/15 text-purple-200"
+            }`}
+          >
+            ⚡ Reac {econ.reactionUsed ? "0" : "1"}
+          </span>
+        </div>
+
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={onEndTurn}
+          className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold transition cursor-pointer disabled:opacity-45 ${
+            turnCompleteHint || econ.actionUsed
+              ? "brass-button animate-pulse"
+              : "brass-pill text-[#f4d48c] hover:brightness-115"
+          }`}
+        >
+          <FastForward className="h-3.5 w-3.5" />
+          Terminar Turno
+        </button>
+      </div>
+
+      {/* Row 2: Action & Bonus Buttons (Physically Disabled Once Spent!) */}
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        {activeTarget && (
+          <button
+            type="button"
+            disabled={locked || econ.actionUsed || !targetInRange}
+            onClick={() => onWeaponAttack(activeTarget.id, false)}
+            title={
+              econ.actionUsed
+                ? "Acción ya gastada este turno"
+                : !targetInRange && targetDistFt !== null
+                  ? `${activeTarget.name} está a ${targetDistFt} pies (tu ${weaponName} alcanza ${maxWeaponFt} pies). Haz clic en una casilla azul del tablero 3D para acercarte.`
+                  : `Ataque directo 3D con ${weaponName} contra ${activeTarget.name} (CA ${activeTarget.ac}${targetDistFt !== null ? ` · ${targetDistFt} pies` : ""})`
+            }
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer ${
+              targetInRange
+                ? "border-rose-400/55 bg-rose-500/20 text-rose-100 hover:bg-rose-500/30"
+                : "border-amber-500/30 bg-amber-950/30 text-amber-200/80"
+            }`}
+          >
+            <Swords className="h-3.5 w-3.5" />
+            Atacar → {activeTarget.name} ({weaponName})
+            {targetDistFt !== null && (
+              <span
+                className={`rounded px-1.5 py-0.5 font-mono text-[9px] ${
+                  targetInRange
+                    ? "bg-emerald-500/25 text-emerald-200"
+                    : "bg-amber-500/25 text-amber-200"
+                }`}
+              >
+                {targetDistFt} ft{!targetInRange ? " · Lejos" : ""}
+              </span>
+            )}
+            <span className="rounded bg-black/40 px-1 font-mono text-[9px] text-rose-200">
+              ACC
+            </span>
+          </button>
+        )}
+
+        {isBarbarian && activeTarget && (
+          <button
+            type="button"
+            disabled={locked || econ.actionUsed || !targetInRange}
+            onClick={() => onWeaponAttack(activeTarget.id, true)}
+            title="Ataque Temerario (Acción): atacas con Ventaja"
+            className="inline-flex items-center gap-1 rounded-xl border border-orange-400/50 bg-orange-500/20 px-2.5 py-1.5 text-xs font-semibold text-orange-100 hover:bg-orange-500/30 disabled:cursor-not-allowed disabled:opacity-30 cursor-pointer"
+          >
+            <Flame className="h-3.5 w-3.5" /> Temerario
+            <span className="rounded bg-black/40 px-1 font-mono text-[9px]">ACC</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          disabled={locked || econ.actionUsed}
+          onClick={() => onCombatMove("dodge")}
+          title="Esquivar (Acción): enemigos atacan con Desventaja hasta tu próximo turno"
+          className="inline-flex items-center gap-1 rounded-xl border border-sky-400/35 bg-sky-500/10 px-2.5 py-1.5 text-xs font-medium text-sky-200 hover:bg-sky-500/20 disabled:cursor-not-allowed disabled:opacity-30 cursor-pointer"
+        >
+          <Shield className="h-3.5 w-3.5" /> Esquivar
+          <span className="rounded bg-black/40 px-1 font-mono text-[9px]">ACC</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={locked || (isRogue ? econ.bonusActionUsed && econ.actionUsed : econ.actionUsed)}
+          onClick={() => onCombatMove("disengage")}
+          title="Destrabarse: evita Ataques de Oportunidad al moverte"
+          className="inline-flex items-center gap-1 rounded-xl border border-emerald-400/35 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-30 cursor-pointer"
+        >
+          <Wind className="h-3.5 w-3.5" /> Destrabarse
+          <span className="rounded bg-black/40 px-1 font-mono text-[9px]">
+            {isRogue ? "BON" : "ACC"}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          disabled={locked || (isRogue ? econ.bonusActionUsed && econ.actionUsed : econ.actionUsed)}
+          onClick={() => onCombatMove("dash")}
+          title="Correr (Dash): ganas +1 Movimiento este turno"
+          className="inline-flex items-center gap-1 rounded-xl border border-amber-400/30 bg-white/[0.04] px-2.5 py-1.5 text-xs font-medium text-amber-100 hover:bg-amber-500/15 disabled:cursor-not-allowed disabled:opacity-30 cursor-pointer"
+        >
+          <Footprints className="h-3.5 w-3.5" /> Correr
+          <span className="rounded bg-black/40 px-1 font-mono text-[9px]">
+            {isRogue ? "BON" : "ACC"}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          disabled={locked || (isRogue ? econ.bonusActionUsed : econ.actionUsed)}
+          onClick={() => onCombatMove("hide")}
+          title="Ocultarse (Sigilo 3D): si superas CD 12 ganas Oculto (Ventaja en tu próximo ataque)"
+          className="inline-flex items-center gap-1 rounded-xl border border-purple-400/40 bg-purple-500/15 px-2.5 py-1.5 text-xs font-medium text-purple-200 hover:bg-purple-500/25 disabled:cursor-not-allowed disabled:opacity-30 cursor-pointer"
+        >
+          <EyeOff className="h-3.5 w-3.5" /> Ocultarse
+          <span className="rounded bg-black/40 px-1 font-mono text-[9px]">
+            {isRogue ? "BON" : "ACC"}
+          </span>
+        </button>
+
+        {isFighter && (
+          <button
+            type="button"
+            disabled={locked || econ.bonusActionUsed}
+            onClick={() => onCombatMove("second_wind")}
+            title="Tomar Aliento (Bonus): recuperas 1d10 + nivel PG"
+            className="inline-flex items-center gap-1 rounded-xl border border-emerald-400/45 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/25 disabled:cursor-not-allowed disabled:opacity-30 cursor-pointer"
+          >
+            <Heart className="h-3.5 w-3.5" /> Aliento
+            <span className="rounded bg-black/40 px-1 font-mono text-[9px]">BON</span>
+          </button>
+        )}
+
+        {isBarbarian && (
+          <button
+            type="button"
+            disabled={locked || econ.bonusActionUsed || Boolean(playerUnit?.raging)}
+            onClick={() => onCombatMove("rage")}
+            title="Furia (Bonus): +2 daño cuerpo a cuerpo y mitad de daño físico"
+            className="inline-flex items-center gap-1 rounded-xl border border-orange-400/45 bg-orange-500/15 px-2.5 py-1.5 text-xs font-medium text-orange-200 hover:bg-orange-500/25 disabled:cursor-not-allowed disabled:opacity-30 cursor-pointer"
+          >
+            <Flame className="h-3.5 w-3.5" /> Furia
+            <span className="rounded bg-black/40 px-1 font-mono text-[9px]">BON</span>
+          </button>
+        )}
+
+        {hasPotion && (
+          <button
+            type="button"
+            disabled={locked || econ.bonusActionUsed}
+            onClick={() => onCombatMove("potion")}
+            title="Poción rápida (Bonus): bebe una poción de curación de tu mochila"
+            className="inline-flex items-center gap-1 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/25 disabled:cursor-not-allowed disabled:opacity-30 cursor-pointer"
+          >
+            <FlaskConical className="h-3.5 w-3.5" /> Poción
+            <span className="rounded bg-black/40 px-1 font-mono text-[9px]">BON</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          disabled={locked}
+          onClick={onToggleCover}
+          title="Alternar Cobertura (+2 CA)"
+          className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-30 ${
+            playerUnit?.cover
+              ? "border-[#e6be72] bg-amber-500/20 text-[#f4d48c]"
+              : "border-white/15 bg-black/30 text-stone-300 hover:border-amber-400/40"
+          }`}
+        >
+          🧱 Cobertura
+        </button>
+      </div>
+    </div>
+  );
+}

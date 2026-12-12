@@ -1,0 +1,16 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "CommonJS",
+    "moduleResolution": "Node",
+    "outDir": ".test-dist",
+    "rootDir": ".",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "paths": {
+      "@/*": ["./src/*"]
+    }
+  },
+  "include": ["src/types/game.ts", "src/lib/srd5e.ts", "src/lib/rules.ts", "src/lib/simulation.ts", "src/lib/battlemap.ts", "src/lib/combatEngine.ts", "src/lib/memory.ts", "src/lib/ai/providers.ts", "tests/**/*.ts"]
+}

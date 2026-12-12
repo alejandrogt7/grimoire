@@ -1,0 +1,447 @@
+export type AbilityKey = "str" | "dex" | "con" | "int" | "wis" | "cha";
+
+export type SkillKey =
+  | "athletics"
+  | "acrobatics"
+  | "sleight_of_hand"
+  | "stealth"
+  | "arcana"
+  | "history"
+  | "investigation"
+  | "nature"
+  | "religion"
+  | "animal_handling"
+  | "insight"
+  | "medicine"
+  | "perception"
+  | "survival"
+  | "deception"
+  | "intimidation"
+  | "performance"
+  | "persuasion";
+
+export type ConditionKey =
+  | "blinded"
+  | "charmed"
+  | "deafened"
+  | "frightened"
+  | "grappled"
+  | "incapacitated"
+  | "invisible"
+  | "paralyzed"
+  | "petrified"
+  | "poisoned"
+  | "prone"
+  | "restrained"
+  | "stunned"
+  | "unconscious"
+  | "bleeding";
+
+export type CombatZone = "melee" | "near" | "far";
+
+export type AdvantageMode = "normal" | "advantage" | "disadvantage";
+
+export interface InventoryItem {
+  id: string;
+  name: string;
+  type: "weapon" | "armor" | "consumable" | "quest" | "misc";
+  quantity: number;
+  equipped: boolean;
+  description: string;
+  damageDice?: string;
+  damageType?: string;
+  attackAbility?: AbilityKey;
+  acBase?: number;
+  acBonus?: number;
+  maxDexBonus?: number | null;
+  effect?: string;
+}
+
+export interface Spell {
+  id: string;
+  name: string;
+  level: number; // 0 = Truco (Cantrip), 1..9
+  school: string;
+  description: string;
+  damageDice?: string;
+  castingTime: string;
+  range: string;
+}
+
+export interface SpellSlotLevel {
+  max: number;
+  current: number;
+}
+
+export type SpellSlotTracker = Record<string, SpellSlotLevel>;
+
+export interface CharacterFeature {
+  name: string;
+  description: string;
+}
+
+export interface Character {
+  id: string;
+  campaignId: string;
+  name: string;
+  race: string;
+  className: string;
+  background: string;
+  alignment: string;
+  level: number;
+  xp: number;
+  abilities: Record<AbilityKey, number>;
+  maxHp: number;
+  currentHp: number;
+  tempHp: number;
+  ac: number;
+  speed: number;
+  hitDieType: number; // 6, 8, 10, 12
+  hitDiceMax: number;
+  hitDiceCurrent: number;
+  savingThrowProficiencies: AbilityKey[];
+  skillProficiencies: SkillKey[];
+  expertise: SkillKey[];
+  conditions: ConditionKey[];
+  deathSaves?: { successes: number; failures: number; stabilized?: boolean };
+  gold: number;
+  inventory: InventoryItem[];
+  spells: Spell[];
+  spellSlots: SpellSlotTracker;
+  spellcastingAbility?: AbilityKey;
+  features: CharacterFeature[];
+  backstory: string;
+  appearance: string;
+  tokenModelUrl?: string;
+  tokenImageUrl?: string;
+}
+
+export interface Companion {
+  id: string;
+  campaignId: string;
+  name: string;
+  role: string;
+  maxHp: number;
+  currentHp: number;
+  ac: number;
+  attackBonus: number;
+  damageDice: string;
+  loyalty: number; // -100 to 100
+  personality: string;
+  notes: string;
+}
+
+export interface TerrainFeature {
+  id: string;
+  name: string;
+  zone: CombatZone;
+  effect: string;
+  used?: boolean;
+}
+
+export type BattlemapBiome =
+  | "tavern"
+  | "warehouse"
+  | "street"
+  | "forest"
+  | "dungeon"
+  | "crypt"
+  | "cave"
+  | "camp"
+  | "throne"
+  | "bridge";
+
+export type BattlemapPropType =
+  | "table"
+  | "barrel"
+  | "crate"
+  | "pillar"
+  | "wall"
+  | "tree"
+  | "rock"
+  | "campfire"
+  | "brazier"
+  | "balcony"
+  | "water"
+  | "cart"
+  | "altar";
+
+export interface BattlemapProp {
+  id: string;
+  type: BattlemapPropType;
+  x: number;
+  y: number;
+  elevation?: number;
+  blocksMovement: boolean;
+  cover: "none" | "half" | "three_quarters";
+  label?: string;
+}
+
+export interface BattlemapState {
+  biome: BattlemapBiome;
+  cols: number;
+  rows: number;
+  tileSizeFt: number; // 5 ft standard D&D 5e
+  props: BattlemapProp[];
+  floorImageUrl?: string;
+  title?: string;
+}
+
+export interface ActionEconomy {
+  actionUsed: boolean;
+  bonusActionUsed: boolean;
+  movementUsed: boolean;
+  movementRemaining?: number;
+  movementFtRemaining?: number;
+  reactionUsed: boolean;
+}
+
+export interface Combatant {
+  id: string;
+  name: string;
+  kind: "player" | "companion" | "enemy";
+  initiative: number;
+  maxHp: number;
+  currentHp: number;
+  ac: number;
+  zone: CombatZone;
+  x?: number;
+  y?: number;
+  elevation?: number;
+  facing?: number;
+  tokenModelUrl?: string;
+  tokenImageUrl?: string;
+  conditions: ConditionKey[];
+  cover?: boolean;
+  surprised?: boolean;
+  dodging?: boolean;
+  disengaged?: boolean;
+  hidden?: boolean;
+  raging?: boolean;
+  reactionUsed?: boolean;
+  morale?: "steady" | "shaken" | "broken";
+  attackBonus?: number;
+  damageDice?: string;
+  notes?: string;
+}
+
+export interface CombatState {
+  active: boolean;
+  phase?: "player_turn" | "npc_turn" | "ended";
+  round: number;
+  turnIndex: number;
+  combatants: Combatant[];
+  terrainFeatures?: TerrainFeature[];
+  battlemap?: BattlemapState;
+  actionEconomy?: ActionEconomy;
+  recentEvents?: string[];
+}
+
+export interface PendingRoll {
+  id: string;
+  kind: "skill" | "ability" | "saving_throw" | "attack" | "damage" | "initiative";
+  label: string;
+  ability?: AbilityKey;
+  skill?: SkillKey;
+  dc?: number;
+  formula?: string;
+  advantage: AdvantageMode;
+  reason: string;
+  originalAction: string;
+}
+
+export interface RollResult {
+  rollId: string;
+  label: string;
+  diceFormula: string;
+  rawRolls: number[];
+  chosenRoll: number;
+  modifier: number;
+  total: number;
+  dc?: number;
+  success?: boolean;
+  critical: "nat20" | "nat1" | null;
+  advantage: AdvantageMode;
+  advantageReasons?: string[];
+  luckyReroll?: boolean;
+  damageRoll?: {
+    formula: string;
+    total: number;
+    damageType: string;
+    sneakAttackAdded?: boolean;
+  };
+  reason: string;
+}
+
+export interface NpcStatblock {
+  maxHp: number;
+  currentHp: number;
+  ac: number;
+  attackBonus: number;
+  damageDice: string;
+  role: string;
+  tokenModelUrl?: string;
+  tokenImageUrl?: string;
+}
+
+export interface NpcMemory {
+  date: string;
+  summary: string;
+  impact: "positive" | "negative" | "neutral" | "fear";
+}
+
+export interface NpcRecord {
+  id: string;
+  campaignId: string;
+  name: string;
+  title: string;
+  disposition: number; // -100 hostile to +100 loyal (overall)
+  trust: number; // -100 to +100
+  fear: number; // 0 to 100
+  respect: number; // -100 to +100
+  status: "alive" | "dead" | "missing" | "unknown";
+  location: string;
+  description: string;
+  agenda: string;
+  secrets: string;
+  statblock: NpcStatblock;
+  memories: NpcMemory[];
+  updatedAt: string;
+}
+
+export interface QuestRecord {
+  id: string;
+  campaignId: string;
+  title: string;
+  status: "active" | "completed" | "failed";
+  description: string;
+  objectives: { text: string; done: boolean }[];
+  updatedAt: string;
+}
+
+export interface SettlementRumor {
+  text: string;
+  heat: 1 | 2 | 3; // 1 = local whisper, 2 = town-wide, 3 = regional notoriety
+  createdAt: string;
+}
+
+export interface LocationRecord {
+  id: string;
+  campaignId: string;
+  name: string;
+  region: string;
+  dangerLevel: "safe" | "low" | "medium" | "high" | "deadly";
+  description: string;
+  populationSize: string;
+  orderLevel: number; // 0 (anarchy) to 100 (iron law)
+  prosperity: number; // 0 (ruined) to 100 (booming)
+  guardAlert: number; // 0 (calm) to 100 (lockdown/manhunt)
+  reputation: number; // -100 (hunted/reviled) to +100 (revered hero)
+  factions: string[];
+  rumors: SettlementRumor[];
+  updatedAt: string;
+}
+
+export interface ThreatClock {
+  id: string;
+  campaignId: string;
+  title: string;
+  segments: number;
+  filled: number;
+  hidden: boolean;
+  description: string;
+}
+
+export interface ChapterRecord {
+  id: string;
+  campaignId: string;
+  chapterNumber: number;
+  title: string;
+  summary: string;
+  inWorldTime: string;
+  createdAt: string;
+}
+
+export type CampaignTone =
+  | "classic_fantasy"
+  | "grimdark"
+  | "political_intrigue"
+  | "villain_conquest"
+  | "dark_comedy";
+
+export type CampaignLethality = "heroic" | "balanced" | "brutal";
+
+export type ContentRating = "standard" | "mature_dark" | "unfiltered_fade" | "unfiltered";
+
+export interface Campaign {
+  id: string;
+  title: string;
+  setting: string;
+  tone: CampaignTone;
+  lethality: CampaignLethality;
+  contentRating: ContentRating;
+  worldSummary: string;
+  currentLocation: string;
+  inWorldTime: string;
+  dmNotes: string;
+  combatState: CombatState;
+  pendingRoll: PendingRoll | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MessageMetadata {
+  rollResult?: RollResult;
+  stateChanges?: string[];
+  suggestedActions?: string[];
+  modelUsed?: string;
+  pendingRoll?: PendingRoll;
+}
+
+export interface ChatMessage {
+  id: string;
+  campaignId: string;
+  role: "user" | "assistant" | "system";
+  content: string;
+  metadata?: MessageMetadata;
+  createdAt: string;
+}
+
+export type AIProviderType =
+  | "local_lmstudio"
+  | "local_ollama"
+  | "gemini"
+  | "openrouter"
+  | "openai_compatible";
+
+export interface RoleModelConfig {
+  provider: AIProviderType;
+  baseUrl: string;
+  model: string;
+  temperature: number;
+  maxTokens: number;
+}
+
+export interface AppSettings {
+  sameModelForBoth: boolean;
+  referee: RoleModelConfig;
+  narrator: RoleModelConfig;
+  geminiApiKey: string;
+  openrouterApiKey: string;
+  customApiKey: string;
+  geminiSafetyLevel: "BLOCK_NONE" | "BLOCK_ONLY_HIGH" | "BLOCK_MEDIUM_AND_ABOVE";
+  narratorStyle: "concise" | "balanced" | "literary";
+  uiLanguage: "es" | "en";
+}
+
+export interface CampaignBundle {
+  campaign: Campaign;
+  character: Character;
+  companions: Companion[];
+  messages: ChatMessage[];
+  npcs: NpcRecord[];
+  quests: QuestRecord[];
+  locations: LocationRecord[];
+  clocks: ThreatClock[];
+  chapters: ChapterRecord[];
+}

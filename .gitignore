@@ -1,0 +1,11 @@
+node_modules/
+.next/
+.test-dist/
+out/
+data/
+.env.local
+.env
+*.db
+*.db-shm
+*.db-wal
+*.tsbuildinfo

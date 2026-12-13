@@ -1,10 +1,26 @@
 import type { Metadata } from "next";
+import { EB_Garamond, Inter, Spectral } from "next/font/google";
 import "./globals.css";
 
+const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
+const garamond = EB_Garamond({
+  subsets: ["latin"],
+  weight: ["400", "500", "600"],
+  style: ["normal", "italic"],
+  variable: "--font-garamond",
+  display: "swap",
+});
+const spectral = Spectral({
+  subsets: ["latin"],
+  weight: ["300", "400", "500"],
+  style: ["normal", "italic"],
+  variable: "--font-spectral",
+  display: "swap",
+});
+
 export const metadata: Metadata = {
-  title: "Grimoire — D&D 5e Ágil en Solitario con IA",
-  description:
-    "Mesa virtual de rol en solitario con motor de reglas D&D 5e determinista, códice vivo y soporte para modelos locales, Gemini y OpenRouter.",
+  title: "Grimoire",
+  description: "Partidas de D&D 5e en solitario con un Master de IA.",
 };
 
 export default function RootLayout({
@@ -13,10 +29,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="es" className="dark">
-      <body className="antialiased selection:bg-amber-500/30 selection:text-amber-100">
-        {children}
-      </body>
+    <html lang="es" className={`dark ${inter.variable} ${garamond.variable} ${spectral.variable}`}>
+      <body className="antialiased">{children}</body>
     </html>
   );
 }

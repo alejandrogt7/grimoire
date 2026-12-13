@@ -270,7 +270,7 @@ export function NpcRelationshipMeters({
             inactiveClass="text-stone-700"
             renderIcon={(filled) => (
               <Skull
-                className={`h-4 w-4 ${filled ? "text-purple-300 drop-shadow-[0_0_6px_rgba(192,132,252,0.5)]" : ""}`}
+                className={`h-4 w-4 ${filled ? "text-purple-300" : ""}`}
               />
             )}
           />

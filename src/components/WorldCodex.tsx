@@ -176,7 +176,7 @@ export function WorldCodex({
               quests.map((q) => (
                 <div
                   key={q.id}
-                  className="rounded-xl border border-stone-800 bg-[#161320] p-3"
+                  className="rounded-xl border border-stone-800 bg-[#171a1e] p-3"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="text-xs font-bold text-amber-200">{q.title}</div>
@@ -335,7 +335,7 @@ export function WorldCodex({
                 return (
                   <div
                     key={n.id}
-                    className="rounded-xl border border-stone-800 bg-[#161320] p-3 transition hover:border-amber-500/30"
+                    className="rounded-xl border border-stone-800 bg-[#171a1e] p-3 transition hover:border-amber-500/30"
                   >
                     <button
                       type="button"
@@ -361,7 +361,7 @@ export function WorldCodex({
 
                       {/* 3-Axis Relationship Strip */}
                       <div className="mt-2 grid grid-cols-3 gap-1.5 text-[10px]">
-                        <div className="rounded bg-[#0f0d16] px-1.5 py-1 text-center">
+                        <div className="rounded bg-[#111316] px-1.5 py-1 text-center">
                           <span className="text-stone-500">Conf. </span>
                           <span
                             className={`font-mono font-bold ${
@@ -375,13 +375,13 @@ export function WorldCodex({
                             {n.trust > 0 ? `+${n.trust}` : n.trust}
                           </span>
                         </div>
-                        <div className="rounded bg-[#0f0d16] px-1.5 py-1 text-center">
+                        <div className="rounded bg-[#111316] px-1.5 py-1 text-center">
                           <span className="text-stone-500">Miedo </span>
                           <span className="font-mono font-bold text-purple-300">
                             {n.fear}
                           </span>
                         </div>
-                        <div className="rounded bg-[#0f0d16] px-1.5 py-1 text-center">
+                        <div className="rounded bg-[#111316] px-1.5 py-1 text-center">
                           <span className="text-stone-500">Resp. </span>
                           <span className="font-mono font-bold text-amber-300">
                             {n.respect > 0 ? `+${n.respect}` : n.respect}
@@ -533,7 +533,7 @@ export function WorldCodex({
 
         {tab === "world" && (
           <div className="space-y-3">
-            <div className="rounded-xl border border-amber-500/20 bg-[#15121e] p-3">
+            <div className="rounded-xl border border-amber-500/20 bg-[#16191d] p-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-amber-300">
                   {campaign.setting}
@@ -562,7 +562,7 @@ export function WorldCodex({
               return (
                 <div
                   key={loc.id}
-                  className="rounded-xl border border-stone-800 bg-[#161320] p-3 space-y-2"
+                  className="rounded-xl border border-stone-800 bg-[#171a1e] p-3 space-y-2"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div>
@@ -587,7 +587,7 @@ export function WorldCodex({
 
                   {/* Settlement Metrics */}
                   <div className="grid grid-cols-3 gap-1.5 text-[10px]">
-                    <div className="rounded bg-[#0f0d16] p-1.5">
+                    <div className="rounded bg-[#111316] p-1.5">
                       <div className="flex items-center justify-between text-stone-400">
                         <span>Alerta</span>
                         <span
@@ -608,7 +608,7 @@ export function WorldCodex({
                       </div>
                     </div>
 
-                    <div className="rounded bg-[#0f0d16] p-1.5">
+                    <div className="rounded bg-[#111316] p-1.5">
                       <div className="flex items-center justify-between text-stone-400">
                         <span>Orden</span>
                         <span className="font-mono font-bold text-sky-300">
@@ -623,7 +623,7 @@ export function WorldCodex({
                       </div>
                     </div>
 
-                    <div className="rounded bg-[#0f0d16] p-1.5">
+                    <div className="rounded bg-[#111316] p-1.5">
                       <div className="flex items-center justify-between text-stone-400">
                         <span>Prosp.</span>
                         <span className="font-mono font-bold text-emerald-300">
@@ -692,7 +692,7 @@ export function WorldCodex({
                 onChange={(e) =>
                   onUpdateMeta({ tone: e.target.value as CampaignTone })
                 }
-                className="w-full rounded-lg border border-stone-700 bg-[#0d0b12] px-2.5 py-1.5 text-xs text-stone-100"
+                className="w-full rounded-lg border border-stone-700 bg-[#0f1114] px-2.5 py-1.5 text-xs text-stone-100"
               >
                 <option value="grimdark">Grimdark</option>
                 <option value="villain_conquest">Villano / Conquista</option>
@@ -709,7 +709,7 @@ export function WorldCodex({
                 onChange={(e) =>
                   onUpdateMeta({ lethality: e.target.value as CampaignLethality })
                 }
-                className="w-full rounded-lg border border-stone-700 bg-[#0d0b12] px-2.5 py-1.5 text-xs text-stone-100"
+                className="w-full rounded-lg border border-stone-700 bg-[#0f1114] px-2.5 py-1.5 text-xs text-stone-100"
               >
                 <option value="heroic">Heroica</option>
                 <option value="balanced">Equilibrada</option>
@@ -728,7 +728,7 @@ export function WorldCodex({
                     contentRating: e.target.value as ContentRating,
                   })
                 }
-                className="w-full rounded-lg border border-stone-700 bg-[#0d0b12] px-2.5 py-1.5 text-xs text-stone-100"
+                className="w-full rounded-lg border border-stone-700 bg-[#0f1114] px-2.5 py-1.5 text-xs text-stone-100"
               >
                 <option value="mature_dark">Maduro / Oscuro (PEGI 18)</option>
                 <option value="unfiltered_fade">Sin sermones + Fundido a negro</option>
@@ -745,7 +745,7 @@ export function WorldCodex({
                 rows={6}
                 value={dmNotesDraft}
                 onChange={(e) => setDmNotesDraft(e.target.value)}
-                className="w-full rounded-lg border border-stone-700 bg-[#0d0b12] p-2 text-xs text-stone-200 focus:border-amber-400 focus:outline-none"
+                className="w-full rounded-lg border border-stone-700 bg-[#0f1114] p-2 text-xs text-stone-200 focus:border-amber-400 focus:outline-none"
               />
               <button
                 type="button"

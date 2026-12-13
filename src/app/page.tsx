@@ -1,19 +1,8 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import {
-  BookOpen,
-  Cpu,
-  Dices,
-  Download,
-  Loader2,
-  Plus,
-  ScrollText,
-  Shield,
-  Sparkles,
-  Trash2,
-  Upload,
-} from "lucide-react";
+import { BookOpen, Download, Loader2, Play, Plus, Settings2, Trash2, Upload } from "lucide-react";
+import { Medallion } from "@/components/GamePanels";
 import { CampaignCreator } from "@/components/CampaignCreator";
 import { SettingsModal } from "@/components/SettingsModal";
 import { TabletopView } from "@/components/TabletopView";
@@ -26,6 +15,18 @@ interface CampaignSummaryItem {
   characterRace: string;
   characterLevel: number;
   messageCount: number;
+}
+
+/** "hace 3 días", from an ISO date. */
+function playedAgo(iso?: string): string {
+  if (!iso) return "";
+  const mins = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  if (mins < 2) return "ahora mismo";
+  if (mins < 60) return `hace ${mins} min`;
+  const h = Math.round(mins / 60);
+  if (h < 24) return `hace ${h} h`;
+  const d = Math.round(h / 24);
+  return d === 1 ? "ayer" : d < 30 ? `hace ${d} días` : new Date(iso).toLocaleDateString("es-ES", { day: "numeric", month: "short" });
 }
 
 export default function HomePage() {
@@ -123,7 +124,7 @@ export default function HomePage() {
 
   if (view === "create") {
     return (
-      <div className="min-h-screen bg-[#0b0a0f]">
+      <div className="min-h-screen bg-[#0d0f12]">
         <CampaignCreator
           onCancel={() => setView("hub")}
           onCreated={(bundle) => {
@@ -135,194 +136,135 @@ export default function HomePage() {
     );
   }
 
+  const sorted = [...campaigns].sort((x, y) => (y.campaign.updatedAt || "").localeCompare(x.campaign.updatedAt || ""));
+  const latest = sorted[0];
+  const menu: Array<{ label: string; hint?: string; icon: React.ReactNode; onClick: () => void; primary?: boolean; href?: string }> = [
+    ...(latest
+      ? [{ label: "Continuar", hint: `${latest.characterName} · ${latest.campaign.currentLocation}`, icon: <Play className="h-4 w-4" />, onClick: () => openCampaign(latest.campaign.id), primary: true }]
+      : []),
+    { label: "Nueva partida", icon: <Plus className="h-4 w-4" />, onClick: () => setView("create"), primary: !latest },
+    { label: "Importar partida", icon: <Upload className="h-4 w-4" />, onClick: () => fileInputRef.current?.click() },
+    { label: "Manual y atlas", icon: <BookOpen className="h-4 w-4" />, onClick: () => window.open("/api/manual/pdf", "_blank", "noopener") },
+    {
+      label: "Ajustes",
+      hint: settings ? `Narrador: ${settings.narrator.provider.replace("local_", "")}` : undefined,
+      icon: <Settings2 className="h-4 w-4" />,
+      onClick: () => setSettingsOpen(true),
+    },
+  ];
+
   return (
     <div className="min-h-screen">
-      <div className="mx-auto max-w-6xl px-4 py-10">
-        {/* Hero Header */}
-        <header className="liquid-glass mb-10 flex flex-wrap items-center justify-between gap-4 rounded-3xl px-6 py-5">
-          <div className="flex items-center gap-3.5">
-            <div className="brass-pill flex h-12 w-12 items-center justify-center rounded-2xl text-[#f4d48c] shadow-lg">
-              <BookOpen className="h-6 w-6" />
+      <input ref={fileInputRef} type="file" accept=".json,.grimoire.json" onChange={handleImportFile} className="hidden" />
+      <div className="mx-auto grid min-h-screen max-w-6xl gap-14 px-8 py-16 lg:grid-cols-[320px_minmax(0,1fr)] lg:content-center">
+        {/* Title and main menu */}
+        <aside className="flex flex-col">
+          <div>
+            <h1 className="font-display text-[56px] leading-none tracking-[0.01em] text-stone-100">Grimoire</h1>
+            <div className="mt-4 flex items-center gap-3">
+              <span className="h-px w-10 bg-[var(--gold-dim)]" />
+              <span className="h-[7px] w-[7px] rotate-45 border border-[var(--gold-dim)]" />
+              <span className="h-px w-10 bg-[var(--gold-dim)]" />
             </div>
-            <div>
-              <h1 className="font-display text-3xl font-bold tracking-wider text-[#f4d48c]">
-                GRIMOIRE
-              </h1>
-              <p className="text-xs text-stone-400">
-                Mesa de D&D 5e Ágil en solitario · Reglas deterministas + Master IA sin ataduras
-              </p>
-            </div>
+            <p className="mt-4 font-prose text-[16px] italic leading-relaxed text-stone-500">
+              Partidas de D&amp;D en solitario, con un Master que no se cansa.
+            </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".json,.grimoire.json"
-              onChange={handleImportFile}
-              className="hidden"
-            />
-            <a
-              href="/api/manual/pdf"
-              target="_blank"
-              rel="noopener noreferrer"
-              title="Manual del Jugador 5e + Atlas de Los Reinos Olvidados (PDF)"
-              className="brass-pill inline-flex items-center gap-2 rounded-xl px-3.5 py-2.5 text-sm font-medium text-amber-200 hover:brightness-110"
-            >
-              <BookOpen className="h-4 w-4 text-[#e6be72]" /> Manual PDF
-            </a>
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="brass-pill inline-flex items-center gap-2 rounded-xl px-3.5 py-2.5 text-sm font-medium text-stone-200 hover:text-amber-100 cursor-pointer"
-            >
-              <Upload className="h-4 w-4 text-[#e6be72]" /> Importar
-            </button>
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(true)}
-              className="brass-pill inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium text-[#f4d48c] hover:brightness-110 cursor-pointer"
-            >
-              <Cpu className="h-4 w-4" />
-              Ajustes IA
-              {settings && (
-                <span className="rounded bg-black/40 px-1.5 py-0.5 font-mono text-[10px] text-[#e6be72]">
-                  {settings.narrator.provider.replace("local_", "")}
+          <nav className="mt-12 flex flex-col gap-1" aria-label="Menú principal">
+            {menu.map((m) => (
+              <button
+                key={m.label}
+                type="button"
+                onClick={m.onClick}
+                className={`group flex items-center gap-3.5 rounded-[3px] px-3 py-2.5 text-left transition cursor-pointer ${
+                  m.primary
+                    ? "bg-[linear-gradient(90deg,rgba(200,163,107,.12),transparent_85%)] text-stone-50"
+                    : "text-stone-400 hover:bg-[linear-gradient(90deg,rgba(255,255,255,.04),transparent_85%)] hover:text-stone-100"
+                }`}
+              >
+                <span className={m.primary ? "text-[var(--gold-2)]" : "text-stone-600 group-hover:text-stone-300"}>{m.icon}</span>
+                <span className="min-w-0">
+                  <span className="block font-display text-[19px] leading-tight">{m.label}</span>
+                  {m.hint && <span className="block truncate text-[12px] text-stone-500">{m.hint}</span>}
                 </span>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => setView("create")}
-              className="brass-button inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold cursor-pointer"
-            >
-              <Plus className="h-4 w-4" /> Nueva Campaña
-            </button>
-          </div>
-        </header>
+              </button>
+            ))}
+          </nav>
+        </aside>
 
-        {/* Architecture Highlight Strip */}
-        <section className="mb-8 grid gap-3 sm:grid-cols-3">
-          <div className="liquid-glass rounded-2xl p-4">
-            <div className="flex items-center gap-2 text-xs font-bold text-[#f4d48c]">
-              <Dices className="h-4 w-4 text-[#e6be72]" /> Motor 5e Ágil + Dados 3D
-            </div>
-            <p className="mt-1 text-xs leading-relaxed text-stone-400">
-              Poliedros 3D reales, Ventaja/Desventaja automática, salvaciones contra muerte y combate turno a turno por iniciativa.
-            </p>
-          </div>
-          <div className="liquid-glass rounded-2xl p-4">
-            <div className="flex items-center gap-2 text-xs font-bold text-[#f4d48c]">
-              <Shield className="h-4 w-4 text-emerald-400" /> Local GPU + Híbrido
-            </div>
-            <p className="mt-1 text-xs leading-relaxed text-stone-400">
-              Usa tu RX 9070 XT en LM Studio/Ollama para narración libre sin censura, y opcionalmente Gemini Flash para el Árbitro JSON.
-            </p>
-          </div>
-          <div className="liquid-glass rounded-2xl p-4">
-            <div className="flex items-center gap-2 text-xs font-bold text-[#f4d48c]">
-              <Sparkles className="h-4 w-4 text-[#e6be72]" /> Wiki Ctrl+K y Mundo Vivo
-            </div>
-            <p className="mt-1 text-xs leading-relaxed text-stone-400">
-              PNJs con ficha y recuerdos, ciudades con reputación y rumores, e hiperenlaces de lore con tooltips en la narración.
-            </p>
-          </div>
-        </section>
-
-        {/* Campaigns List */}
-        <section>
-          <div className="mb-4 flex items-center justify-between">
-            <h2 className="font-display text-lg font-semibold text-stone-200">
-              Tus Crónicas ({campaigns.length})
-            </h2>
+        {/* Saved games */}
+        <section className="min-w-0 lg:pt-3">
+          <div className="mb-4 flex items-baseline justify-between border-b border-[var(--line)] pb-3">
+            <h2 className="label">Partidas guardadas</h2>
+            <span className="tabular text-[12px] text-stone-600">{campaigns.length}</span>
           </div>
 
           {loading ? (
-            <div className="flex items-center justify-center py-20 text-stone-400">
-              <Loader2 className="mr-2 h-5 w-5 animate-spin text-amber-400" /> Cargando grimorio...
+            <div className="flex items-center gap-2 py-16 text-[13px] text-stone-500">
+              <Loader2 className="h-4 w-4 animate-spin text-[var(--gold)]" /> Cargando…
             </div>
           ) : campaigns.length === 0 ? (
-            <div className="gilded-panel rounded-2xl p-12 text-center">
-              <ScrollText className="mx-auto h-10 w-10 text-amber-400/70" />
-              <h3 className="mt-3 font-display text-xl font-bold text-amber-200">
-                Tu grimorio está en blanco
-              </h3>
-              <p className="mx-auto mt-2 max-w-md text-sm text-stone-400">
-                Configura tu proveedor de IA (LM Studio / Ollama en tu RX 9070 XT, Gemini u OpenRouter) y forja tu primera campaña de D&D 5e Ágil.
+            <div className="py-16">
+              <h3 className="font-display text-[24px] text-stone-100">Empieza tu primera historia</h3>
+              <p className="mt-2 max-w-md font-prose text-[15.5px] leading-relaxed text-stone-400">
+                Elige qué modelo de IA hace de Master en Ajustes y crea tu personaje. La partida se guarda sola.
               </p>
-              <div className="mt-6 flex flex-wrap justify-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => setSettingsOpen(true)}
-                  className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-5 py-2.5 text-sm font-medium text-amber-200 hover:bg-amber-500/20 cursor-pointer"
-                >
-                  1. Configurar IA
+              <div className="mt-6 flex gap-2">
+                <button type="button" onClick={() => setView("create")} className="brass-button rounded-[4px] px-5 py-2.5 text-[13px] cursor-pointer">
+                  Nueva partida
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setView("create")}
-                  className="rounded-xl bg-gradient-to-r from-amber-600 to-amber-500 px-6 py-2.5 text-sm font-bold text-stone-950 hover:from-amber-500 hover:to-amber-400 cursor-pointer"
-                >
-                  2. Crear Primera Campaña
+                <button type="button" onClick={() => setSettingsOpen(true)} className="brass-pill rounded-[4px] px-4 py-2.5 text-[13px] text-stone-300 cursor-pointer">
+                  Ajustes
                 </button>
               </div>
             </div>
           ) : (
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-              {campaigns.map((item) => (
-                <div
-                  key={item.campaign.id}
-                  className="gilded-panel group flex flex-col justify-between rounded-2xl p-5 transition hover:border-amber-400/45"
-                >
-                  <div>
-                    <div className="flex items-start justify-between gap-2">
-                      <h3 className="font-display text-base font-bold text-amber-200">
-                        {item.campaign.title}
-                      </h3>
-                      <div className="flex items-center gap-1">
-                        <a
-                          href={`/api/campaigns/transfer?id=${encodeURIComponent(item.campaign.id)}`}
-                          title="Exportar campaña (.grimoire.json)"
-                          className="rounded-lg p-1 text-stone-500 opacity-70 hover:bg-amber-500/15 hover:text-amber-200 group-hover:opacity-100"
-                        >
-                          <Download className="h-4 w-4" />
-                        </a>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleDelete(item.campaign.id, item.campaign.title)
-                          }
-                          title="Eliminar campaña"
-                          className="rounded-lg p-1 text-stone-500 opacity-70 hover:bg-rose-500/15 hover:text-rose-300 group-hover:opacity-100 cursor-pointer"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
-                    </div>
-                    <p className="mt-1 text-xs font-medium text-amber-300/80">
-                      {item.characterName} · {item.characterRace} {item.characterClass} Nv.
-                      {item.characterLevel}
-                    </p>
-                    <p className="mt-2 line-clamp-2 text-xs text-stone-400">
-                      {item.campaign.currentLocation} — {item.campaign.setting}
-                    </p>
-                  </div>
-
-                  <div className="mt-5 flex items-center justify-between border-t border-stone-800 pt-3">
-                    <span className="text-[11px] text-stone-500">
-                      {item.messageCount} entradas
+            <ul className="space-y-2">
+              {sorted.map((item) => (
+                <li key={item.campaign.id} className="group panel flex items-center gap-4 rounded-[4px] px-4 py-3.5 transition hover:border-[var(--line-2)]">
+                  <button
+                    type="button"
+                    onClick={() => openCampaign(item.campaign.id)}
+                    className="flex min-w-0 flex-1 items-center gap-4 text-left cursor-pointer"
+                  >
+                    <Medallion name={item.characterName} size={48} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-display text-[19px] leading-tight text-stone-100">{item.campaign.title}</span>
+                      <span className="mt-1 block truncate text-[12.5px] text-stone-400">
+                        {item.characterName} · {item.characterRace} {item.characterClass} {item.characterLevel}
+                      </span>
+                      <span className="mt-0.5 block truncate text-[12px] text-stone-600">
+                        {item.campaign.currentLocation} · {item.campaign.inWorldTime}
+                      </span>
                     </span>
+                    <span className="hidden shrink-0 text-right text-[11.5px] text-stone-600 sm:block">
+                      <span className="tabular block">{item.messageCount} entradas</span>
+                      <span className="block">{playedAgo(item.campaign.updatedAt)}</span>
+                    </span>
+                  </button>
+                  <span className="flex shrink-0 items-center gap-0.5 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100">
+                    <a
+                      href={`/api/campaigns/transfer?id=${encodeURIComponent(item.campaign.id)}`}
+                      title="Exportar la partida"
+                      aria-label={`Exportar ${item.campaign.title}`}
+                      className="grid h-8 w-8 place-items-center rounded-[3px] text-stone-500 hover:bg-white/[0.05] hover:text-stone-100"
+                    >
+                      <Download className="h-4 w-4" />
+                    </a>
                     <button
                       type="button"
-                      onClick={() => openCampaign(item.campaign.id)}
-                      className="rounded-lg bg-amber-500/20 px-4 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-500/30 cursor-pointer"
+                      onClick={() => handleDelete(item.campaign.id, item.campaign.title)}
+                      title="Borrar la partida"
+                      aria-label={`Borrar ${item.campaign.title}`}
+                      className="grid h-8 w-8 place-items-center rounded-[3px] text-stone-500 hover:bg-[rgba(196,70,59,.12)] hover:text-[#e0aaa1] cursor-pointer"
                     >
-                      Continuar →
+                      <Trash2 className="h-4 w-4" />
                     </button>
-                  </div>
-                </div>
+                  </span>
+                </li>
               ))}
-            </div>
+            </ul>
           )}
         </section>
       </div>

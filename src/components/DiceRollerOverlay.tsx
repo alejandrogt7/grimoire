@@ -253,12 +253,12 @@ export function DiceRollerOverlay({
           // While the result is shown, clicking anywhere (also inside) continues
           if (!result) e.stopPropagation();
         }}
-        className="gilded-panel roll-panel-in relative mx-3 w-full max-w-3xl rounded-3xl border border-amber-400/45 p-5 text-center shadow-[0_32px_90px_rgba(0,0,0,0.92)] sm:p-6"
+        className="liquid-glass-strong panel-orn roll-panel-in relative mx-3 w-full max-w-3xl rounded-[5px] p-5 text-center shadow-[0_32px_90px_rgba(0,0,0,0.92)] sm:p-6"
       >
         {/* Header */}
         <div className="flex items-center justify-between gap-3 px-1">
           <div className="flex min-w-0 items-center gap-2.5 text-left">
-            <Dices className="h-5 w-5 shrink-0 text-[#e6be72]" />
+            <Dices className="h-5 w-5 shrink-0 text-[#e2c48f]" />
             <div className="truncate font-display text-base font-bold uppercase tracking-[0.14em] text-amber-200">
               {result?.label || request.label}
             </div>

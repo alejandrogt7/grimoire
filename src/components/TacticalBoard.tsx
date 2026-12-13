@@ -144,7 +144,7 @@ export function TacticalBoard({
 
         <div className="flex items-center gap-1.5">
           {/* 5e Action Economy Pips */}
-          <div className="flex items-center gap-1 rounded-lg border border-stone-800 bg-[#0d0b12] px-1.5 py-1">
+          <div className="flex items-center gap-1 rounded-lg border border-stone-800 bg-[#0f1114] px-1.5 py-1">
             {pips.map((p) => {
               const used = econ[p.key];
               return (

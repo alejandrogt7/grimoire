@@ -45,7 +45,7 @@ export function PendingRollCard({
   }
 
   return (
-    <div className="mx-4 mb-3 rounded-2xl border border-amber-400/50 bg-gradient-to-r from-[#211912] via-[#1a1520] to-[#1d1713] p-4 shadow-xl">
+    <div className="panel panel-orn mx-4 mb-3 rounded-[4px] p-4">
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-3">
           <div
@@ -117,7 +117,7 @@ export function PendingRollCard({
           type="button"
           disabled={rolling}
           onClick={onRoll}
-          className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-amber-400 px-5 py-2 text-sm font-bold text-stone-950 shadow-lg hover:from-amber-400 hover:to-amber-300 disabled:opacity-60 cursor-pointer"
+          className="inline-flex items-center gap-2 rounded-xl brass-button px-5 py-2 text-sm font-semibold disabled:opacity-60 cursor-pointer"
         >
           {rolling ? (
             <>

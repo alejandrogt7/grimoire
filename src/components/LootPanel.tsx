@@ -63,11 +63,11 @@ export function LootPanel({ loot, disabled, onTake }: LootPanelProps) {
       aria-labelledby="loot-title"
       className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
     >
-      <div className="liquid-glass w-full max-w-lg rounded-2xl border-amber-400/40 p-4 shadow-2xl">
+      <div className="liquid-glass-strong panel-orn w-full max-w-lg rounded-[5px] p-5">
         <div className="flex items-start justify-between gap-3 border-b border-amber-400/20 pb-2.5">
           <div>
             <p className="font-display text-[10px] font-bold uppercase tracking-[0.18em] text-amber-300/80">Victoria</p>
-            <h2 id="loot-title" className="font-display text-lg font-bold text-amber-100">{loot.title}</h2>
+            <h2 id="loot-title" className="font-display text-[22px] text-stone-100">{loot.title}</h2>
             <p className="text-xs text-stone-400">Elige qué te llevas. Lo demás se queda en el suelo.</p>
           </div>
           <button

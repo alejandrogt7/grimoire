@@ -28,7 +28,7 @@ function healthWord(cur: number, max: number) {
 function Section({ icon, title, children }: { icon: React.ReactNode; title: string; children: React.ReactNode }) {
   return (
     <div>
-      <div className="mb-1 flex items-center gap-1.5 border-b border-amber-400/15 pb-0.5 font-display text-[10px] font-bold uppercase tracking-[0.14em] text-[#e6be72]/85">
+      <div className="mb-1 flex items-center gap-1.5 border-b border-amber-400/15 pb-0.5 font-display text-[10px] font-bold uppercase tracking-[0.14em] text-[#e2c48f]/85">
         {icon}
         {title}
       </div>
@@ -115,7 +115,7 @@ export function EnemyStatCard({ unit, distanceFt }: { unit: Combatant; distanceF
         <div className="grid grid-cols-6 gap-1">
           {ABILITY_ORDER.map((k) => (
             <div key={k} className="rounded-md border border-amber-400/15 bg-black/35 py-1 text-center">
-              <div className="text-[9px] font-bold uppercase tracking-wide text-[#e6be72]/80">{ABILITY_LABELS[k].short}</div>
+              <div className="text-[9px] font-bold uppercase tracking-wide text-[#e2c48f]/80">{ABILITY_LABELS[k].short}</div>
               <div className="font-mono text-[13px] font-bold leading-none text-stone-100">{statMod(block.abilities![k])}</div>
               <div className="font-mono text-[9px] text-stone-500">{block.abilities![k]}</div>
             </div>
@@ -206,7 +206,7 @@ export function EnemyStatCard({ unit, distanceFt }: { unit: Combatant; distanceF
         <p className="text-[9.5px] text-stone-500">Criatura desconocida: ficha estimada por lo que se ve de ella.</p>
       )}
       {unit.surrendered && unit.currentHp > 0 && (
-        <p className="text-[10.5px] font-semibold text-stone-200">🏳 Se ha rendido: ya no lucha.</p>
+        <p className="text-[10.5px] font-semibold text-stone-200">Se ha rendido: ya no lucha.</p>
       )}
       {unit.currentHp <= 0 && (
         <p className="flex items-center gap-1 text-[10.5px] text-stone-400">

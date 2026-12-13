@@ -145,14 +145,14 @@ export function LevelUpModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="gilded-panel w-full max-w-xl rounded-3xl border border-amber-400/50 p-6 shadow-2xl space-y-5"
+        className="liquid-glass-strong panel-orn w-full max-w-xl rounded-[5px] p-6 space-y-5"
       >
         <div className="flex items-start justify-between">
           <div>
             <div className="text-[11px] font-bold uppercase tracking-[0.22em] text-amber-300">
               Ascensión de Nivel · D&D 5e
             </div>
-            <h2 className="mt-1 font-display text-2xl font-bold text-[#f4d48c]">
+            <h2 className="mt-1 font-display text-2xl font-bold text-[#ead3a6]">
               {character.name} → Nivel {nextLevel}
             </h2>
           </div>
@@ -204,7 +204,7 @@ export function LevelUpModal({
         {isAsiLevel && (
           <div className="rounded-2xl border border-amber-400/30 bg-black/40 p-4 space-y-2">
             <div className="text-xs font-bold text-amber-200">
-              ✨ Mejora de Característica (+2 a un atributo)
+              Mejora de Característica (+2 a un atributo)
             </div>
             <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
               {ABILITY_KEYS.map((k) => (

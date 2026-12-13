@@ -97,14 +97,10 @@ export function CharacterSheet({
               )}
             </span>
           </div>
-          <div className="h-2.5 w-full overflow-hidden rounded-full bg-stone-800">
+          <div className="h-1.5 w-full overflow-hidden rounded-[1px] bg-white/[0.06]">
             <div
               className={`h-full transition-all duration-500 ${
-                hpPct > 50
-                  ? "bg-gradient-to-r from-emerald-600 to-emerald-400"
-                  : hpPct > 25
-                    ? "bg-gradient-to-r from-amber-600 to-amber-400"
-                    : "bg-gradient-to-r from-rose-700 to-rose-500"
+                "bg-gradient-to-r from-rose-700 to-rose-500"
               }`}
               style={{ width: `${hpPct}%` }}
             />
@@ -113,7 +109,7 @@ export function CharacterSheet({
 
         {/* Core Vitals Row */}
         <div className="mt-3 grid grid-cols-4 gap-1.5 text-center">
-          <div className="rounded-lg border border-stone-800 bg-[#171420] py-1.5">
+          <div className="rounded-lg border border-stone-800 bg-[#181b1f] py-1.5">
             <div className="flex items-center justify-center gap-0.5 text-[10px] uppercase text-stone-400">
               <Shield className="h-3 w-3 text-amber-400" /> CA
             </div>
@@ -121,19 +117,19 @@ export function CharacterSheet({
               {character.ac}
             </div>
           </div>
-          <div className="rounded-lg border border-stone-800 bg-[#171420] py-1.5">
+          <div className="rounded-lg border border-stone-800 bg-[#181b1f] py-1.5">
             <div className="text-[10px] uppercase text-stone-400">Inic.</div>
             <div className="font-mono text-sm font-bold text-stone-100">
               {formatMod(abilityModifier(character.abilities.dex))}
             </div>
           </div>
-          <div className="rounded-lg border border-stone-800 bg-[#171420] py-1.5">
+          <div className="rounded-lg border border-stone-800 bg-[#181b1f] py-1.5">
             <div className="text-[10px] uppercase text-stone-400">Comp.</div>
             <div className="font-mono text-sm font-bold text-amber-300">+{prof}</div>
           </div>
           <div
             title="Percepción Pasiva (10 + Percepción): detecta emboscadas y trampas automáticamente"
-            className="rounded-lg border border-stone-800 bg-[#171420] py-1.5"
+            className="rounded-lg border border-stone-800 bg-[#181b1f] py-1.5"
           >
             <div className="text-[10px] uppercase text-stone-400">P.Pas</div>
             <div className="font-mono text-sm font-bold text-emerald-300">
@@ -163,7 +159,7 @@ export function CharacterSheet({
             type="button"
             disabled={busy}
             onClick={() => onRest("short")}
-            className="inline-flex items-center justify-center gap-1 rounded-lg border border-stone-800 bg-[#171420] px-2 py-1.5 text-[11px] text-stone-300 hover:border-amber-500/40 hover:text-amber-200 disabled:opacity-50 cursor-pointer"
+            className="inline-flex items-center justify-center gap-1 rounded-lg border border-stone-800 bg-[#181b1f] px-2 py-1.5 text-[11px] text-stone-300 hover:border-amber-500/40 hover:text-amber-200 disabled:opacity-50 cursor-pointer"
           >
             <Sun className="h-3 w-3 text-amber-400" /> Descanso corto
           </button>
@@ -171,7 +167,7 @@ export function CharacterSheet({
             type="button"
             disabled={busy}
             onClick={() => onRest("long")}
-            className="inline-flex items-center justify-center gap-1 rounded-lg border border-stone-800 bg-[#171420] px-2 py-1.5 text-[11px] text-stone-300 hover:border-amber-500/40 hover:text-amber-200 disabled:opacity-50 cursor-pointer"
+            className="inline-flex items-center justify-center gap-1 rounded-lg border border-stone-800 bg-[#181b1f] px-2 py-1.5 text-[11px] text-stone-300 hover:border-amber-500/40 hover:text-amber-200 disabled:opacity-50 cursor-pointer"
           >
             <Moon className="h-3 w-3 text-indigo-300" /> Descanso largo
           </button>

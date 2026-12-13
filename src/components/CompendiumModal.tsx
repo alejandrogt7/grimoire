@@ -314,11 +314,11 @@ export function CompendiumModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="liquid-glass-strong flex h-[84vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl"
+        className="liquid-glass-strong flex h-[84vh] w-full max-w-5xl flex-col overflow-hidden rounded-[5px] border-t-[var(--gold-dim)]"
       >
         {/* Top Search Bar */}
         <div className="flex items-center gap-3 border-b border-amber-400/20 px-5 py-3.5">
-          <Search className="h-5 w-5 shrink-0 text-[#e6be72]" />
+          <Search className="h-5 w-5 shrink-0 text-[#e2c48f]" />
           <input
             ref={inputRef}
             type="text"
@@ -398,7 +398,7 @@ export function CompendiumModal({
                 title="El mundo tiene regiones y personajes ya existentes que descubrirás al explorar"
                 className="rounded-full border border-white/10 bg-black/40 px-2.5 py-1 text-[10px] text-stone-400"
               >
-                🗺️ Sin explorar: {hiddenLocCount} lug. · {hiddenNpcCount} PNJs
+                Sin explorar: {hiddenLocCount} lug. · {hiddenNpcCount} PNJs
               </span>
             )}
           </div>
@@ -454,7 +454,7 @@ export function CompendiumModal({
         ) : category === "rumors" ? (
           <div className="flex-1 overflow-y-auto p-6 space-y-4">
             <div className="border-b border-amber-500/20 pb-3">
-              <h2 className="font-display text-xl font-bold text-[#f4d48c]">
+              <h2 className="font-display text-xl font-bold text-[#ead3a6]">
                 Diario de Rumores y Pistas
               </h2>
               <p className="mt-0.5 text-xs text-stone-400">
@@ -514,7 +514,7 @@ export function CompendiumModal({
               <div className="text-[11px] font-bold uppercase tracking-[0.22em] text-amber-300">
                 Enciclopedia Oficial de Faerûn · 5e
               </div>
-              <h2 className="mt-1 font-display text-2xl font-bold text-[#f4d48c]">
+              <h2 className="mt-1 font-display text-2xl font-bold text-[#ead3a6]">
                 Los Reinos Olvidados
               </h2>
               <p className="mt-1 text-xs text-stone-300">{FORGOTTEN_REALMS_ERA}</p>
@@ -729,7 +729,7 @@ export function CompendiumModal({
                 <div className="space-y-4">
                   <div className="flex flex-wrap items-start justify-between gap-3 border-b border-amber-500/20 pb-4">
                     <div>
-                      <h2 className="font-display text-2xl font-bold text-[#f4d48c]">
+                      <h2 className="font-display text-2xl font-bold text-[#ead3a6]">
                         {selectedEntry.data.name}
                       </h2>
                       <p className="text-sm text-stone-400">
@@ -833,7 +833,7 @@ export function CompendiumModal({
                           </div>
                         ) : (
                           <div className="rounded-xl border border-white/10 bg-black/25 px-3.5 py-2.5 text-xs text-stone-400">
-                            🔒 <strong className="text-stone-300">Capacidad de combate desconocida:</strong>{" "}
+                            <strong className="text-stone-300">Capacidad de combate desconocida:</strong>{" "}
                             solo conocerás su fuerza real si luchas a su lado o contra él.
                           </div>
                         )}
@@ -894,7 +894,7 @@ export function CompendiumModal({
                           </div>
                         ) : (
                           <div className="rounded-xl border border-white/10 bg-black/25 px-3.5 py-2.5 text-xs text-stone-400">
-                            🔒 <strong className="text-stone-300">Motivos y carácter ocultos:</strong>{" "}
+                            <strong className="text-stone-300">Motivos y carácter ocultos:</strong>{" "}
                             trata más con {npc.name}, gana su confianza o usa Perspicacia para descubrir qué busca realmente.
                           </div>
                         )}
@@ -961,7 +961,7 @@ export function CompendiumModal({
                         <div className="flex items-center gap-2 text-xs text-sky-300">
                           <MapPin className="h-4 w-4" /> {loc.region || bundle.campaign.setting}
                         </div>
-                        <h2 className="mt-1 font-display text-2xl font-bold text-[#f4d48c]">
+                        <h2 className="mt-1 font-display text-2xl font-bold text-[#ead3a6]">
                           {loc.name}
                         </h2>
                         <p className="text-xs text-stone-400">
@@ -1043,7 +1043,7 @@ export function CompendiumModal({
                         <div className="space-y-2.5 rounded-2xl border border-amber-500/25 bg-black/35 p-4">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="text-xs font-semibold uppercase tracking-wider text-amber-300">
-                              🪙 Mercado Local ({mods.priceLabel})
+                              Mercado Local ({mods.priceLabel})
                             </div>
                             <span className="font-mono text-xs text-amber-200">
                               Tu oro: <strong>{bundle.character.gold} po</strong>
@@ -1155,7 +1155,7 @@ export function CompendiumModal({
                 <div className="space-y-4">
                   <div className="flex items-start justify-between gap-3 border-b border-amber-500/20 pb-4">
                     <div>
-                      <h2 className="font-display text-2xl font-bold text-[#f4d48c]">
+                      <h2 className="font-display text-2xl font-bold text-[#ead3a6]">
                         {selectedEntry.data.name}
                       </h2>
                       <p className="text-xs uppercase text-purple-300">
@@ -1245,7 +1245,7 @@ export function CompendiumModal({
               ) : (
                 <div className="space-y-3">
                   <div className="border-b border-amber-500/20 pb-3">
-                    <h2 className="font-display text-2xl font-bold text-[#f4d48c]">
+                    <h2 className="font-display text-2xl font-bold text-[#ead3a6]">
                       {selectedEntry.data.title}
                     </h2>
                     <p className="text-xs text-stone-400">{selectedEntry.data.inWorldTime}</p>

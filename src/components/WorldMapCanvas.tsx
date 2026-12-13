@@ -192,7 +192,7 @@ export function WorldMapCanvas({
         <div className="flex items-center gap-2">
           {hiddenCount > 0 && (
             <span className="rounded-full border border-amber-500/30 bg-black/45 px-3 py-1 text-[11px] text-stone-300">
-              🌫️ {hiddenCount} bajo niebla
+              {hiddenCount} bajo niebla
             </span>
           )}
           <div className="flex items-center gap-1 rounded-xl border border-amber-500/25 bg-black/50 p-1">
@@ -303,7 +303,7 @@ export function WorldMapCanvas({
                     cy={pos.y}
                     r="26"
                     fill="rgba(244, 212, 140, 0.16)"
-                    stroke="#f4d48c"
+                    stroke="#ead3a6"
                     strokeWidth="1.6"
                   />
                 )}
@@ -343,8 +343,8 @@ export function WorldMapCanvas({
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/25 bg-black/40 p-4 text-xs">
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <MapPin className="h-4 w-4 text-[#e6be72]" />
-              <span className="font-display text-base font-bold text-[#f4d48c]">
+              <MapPin className="h-4 w-4 text-[#e2c48f]" />
+              <span className="font-display text-base font-bold text-[#ead3a6]">
                 {selectedNode.loc.name}
               </span>
               {selectedNode.loc.region && (

@@ -7,20 +7,15 @@ import {
   BookOpen,
   Box,
   Clock,
-  Coins,
   Compass,
-  Cpu,
   Dices,
   Download,
-  Heart,
   Loader2,
-  MapPin,
   MessageSquare,
   RotateCcw,
   Search,
   Send,
-  Shield,
-  Sparkles,
+  Settings2,
   User,
   Volume2,
   VolumeX,
@@ -30,9 +25,8 @@ import { ambientAudio, detectAmbientScene } from "@/lib/ambientAudio";
 import { sfxAudio } from "@/lib/sfxAudio";
 import { getWeaponRangeInfo } from "@/lib/battlemap";
 import { normalizeEconomy } from "@/lib/combatEngine";
-import { computeAutoAdvantage, formatMod, getPassivePerception, xpForNextLevel } from "@/lib/rules";
+import { computeAutoAdvantage, formatMod, xpForNextLevel } from "@/lib/rules";
 import { inferSpellTacticalMeta } from "@/lib/spellTemplates";
-import { CONDITIONS } from "@/lib/srd5e";
 import {
   AbilityKey,
   BattlemapBiome,
@@ -49,6 +43,7 @@ import {
   Spell,
 } from "@/types/game";
 import { CharacterModal } from "./CharacterModal";
+import { PartyPanel, PlacePanel, QuestPanel, RollLine, stripEmoji } from "./GamePanels";
 import { CombatActionDock } from "./CombatActionDock";
 import { LootPanel } from "./LootPanel";
 import { effectiveSpellDice } from "@/lib/combatExtras";
@@ -65,61 +60,6 @@ interface TabletopViewProps {
   initialBundle: CampaignBundle;
   onExit: () => void;
   onOpenSettings: () => void;
-}
-
-function RollBadge({ roll }: { roll: RollResult }) {
-  const isCrit20 = roll.critical === "nat20";
-  const isCrit1 = roll.critical === "nat1";
-  const borderClass = isCrit20
-    ? "border-amber-400/70 bg-amber-500/15"
-    : isCrit1
-      ? "border-rose-500/70 bg-rose-500/15"
-      : roll.success === true
-        ? "border-emerald-500/40 bg-emerald-500/10"
-        : roll.success === false
-          ? "border-rose-500/40 bg-rose-500/10"
-          : "border-amber-500/20 bg-black/35";
-
-  return (
-    <div
-      className={`mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs backdrop-blur-md ${borderClass}`}
-    >
-      <div className="flex items-center gap-2">
-        <Dices className="h-4 w-4 text-[#e6be72]" />
-        <span className="font-semibold text-amber-50">{roll.label}</span>
-        <span className="font-mono text-stone-400">
-          [{roll.rawRolls.join(", ")}] ({roll.diceFormula})
-        </span>
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="font-mono text-base font-bold text-[#f4d48c]">
-          = {roll.total}
-        </span>
-        {typeof roll.dc === "number" && (
-          <span
-            className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
-              roll.success
-                ? "bg-emerald-500/25 text-emerald-200"
-                : "bg-rose-500/25 text-rose-200"
-            }`}
-          >
-            {isCrit20
-              ? "¡CRÍTICO 20!"
-              : isCrit1
-                ? "¡PIFIA 1!"
-                : roll.success
-                  ? `ÉXITO (CD ${roll.dc})`
-                  : `FALLO (CD ${roll.dc})`}
-          </span>
-        )}
-        {roll.damageRoll && (
-          <span className="rounded-md border border-rose-500/40 bg-rose-500/20 px-2 py-0.5 font-mono text-[11px] font-bold text-rose-200">
-            ⚔️ {roll.damageRoll.total} {roll.damageRoll.damageType} ({roll.damageRoll.formula})
-          </span>
-        )}
-      </div>
-    </div>
-  );
 }
 
 async function consumeSSEStream(
@@ -692,7 +632,7 @@ export function TabletopView({
                 fromY: playerBefore.y,
                 toX: tx,
                 toY: ty,
-                color: roll.success ? "#f4d48c" : "#a8a29e",
+                color: roll.success ? "#ead3a6" : "#a8a29e",
                 text: roll.success ? "¡EMPUJADO!" : "RESISTE",
               });
             } else if (payload.type === "cast_spell") {
@@ -998,9 +938,9 @@ export function TabletopView({
     <>
     {/* A hit waiting for its damage dice */}
     {pendingDamage && pendingDamageDice && !diceTrayRequest && (
-      <div className="mx-auto mb-3 flex w-full max-w-3xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/60 bg-gradient-to-r from-[#2a1a08]/95 to-[#15100a]/95 px-5 py-3.5 shadow-xl backdrop-blur-md">
+      <div className="panel panel-orn mx-auto mb-3 flex w-full max-w-3xl flex-wrap items-center justify-between gap-3 rounded-[4px] px-5 py-3.5">
         <div>
-          <div className="font-display text-sm font-bold text-[#f4d48c]">
+          <div className="font-display text-sm font-bold text-[#ead3a6]">
             {pendingDamage.critical ? "¡Crítico! " : "¡Impacto! "}
             {pendingDamage.sourceName} → {pendingDamage.targetName}
           </div>
@@ -1024,7 +964,7 @@ export function TabletopView({
     {bundle.character.currentHp === 0 &&
       !bundle.character.deathSaves?.stabilized &&
       (bundle.character.deathSaves?.failures ?? 0) < 3 && (
-        <div className="mx-auto mb-3 flex w-full max-w-3xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-500/60 bg-gradient-to-r from-[#2c0a12]/95 to-[#1a0b12]/95 px-5 py-3.5 shadow-xl backdrop-blur-md">
+        <div className="panel mx-auto mb-3 flex w-full max-w-3xl flex-wrap items-center justify-between gap-3 rounded-[4px] border-[rgba(196,70,59,.5)] px-5 py-3.5">
           <div>
             <div className="font-display text-sm font-bold text-rose-200">
               ¡Inconsciente (0 PG) — Salvación contra Muerte!
@@ -1085,11 +1025,11 @@ export function TabletopView({
   );
 
   const composerNode = (
-    <div className="mx-auto max-w-3xl space-y-2">
+    <div className="mx-auto max-w-[44rem] space-y-2">
       {/* Optional Collapsible 3D Dice Tray (kept hidden by default for a clean screen!) */}
       {showDiceBar && (
         <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-amber-500/20 bg-black/35 px-3 py-1.5 animate-fade-in">
-          <span className="mr-1 text-[10px] font-semibold uppercase tracking-wider text-[#e6be72]">
+          <span className="mr-1 text-[10px] font-semibold uppercase tracking-wider text-[#e2c48f]">
             Dados 3D:
           </span>
           {([4, 6, 8, 10, 12, 20, 100] as DieSides[]).map((sides) => (
@@ -1105,7 +1045,7 @@ export function TabletopView({
                   sidesHint: sides,
                 })
               }
-              className="brass-pill rounded-md px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#f4d48c] hover:brightness-115 disabled:opacity-40 cursor-pointer"
+              className="brass-pill rounded-md px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#ead3a6] hover:brightness-115 disabled:opacity-40 cursor-pointer"
             >
               d{sides}
             </button>
@@ -1152,10 +1092,10 @@ export function TabletopView({
           type="button"
           onClick={() => setShowDiceBar((v) => !v)}
           title="Mostrar / ocultar dados 3D libres (d4–d100)"
-          className={`flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-xl border transition cursor-pointer ${
+          className={`flex h-[52px] w-[44px] shrink-0 items-center justify-center rounded-[4px] border transition cursor-pointer ${
             showDiceBar
-              ? "border-amber-400/60 bg-amber-500/20 text-[#f4d48c]"
-              : "border-amber-500/20 bg-black/40 text-stone-400 hover:border-amber-400/50 hover:text-amber-200"
+              ? "border-[var(--gold-dim)] text-[var(--gold-2)]"
+              : "border-[var(--line-2)] text-stone-500 hover:text-stone-200"
           }`}
         >
           <Dices className="h-5 w-5" />
@@ -1164,7 +1104,7 @@ export function TabletopView({
           rows={2}
           lore={loreIndex}
           wrapperClassName="flex-1 min-w-0"
-          boxClassName="rounded-2xl px-4 py-2.5 text-sm leading-relaxed"
+          boxClassName="rounded-[4px] px-4 py-3 font-prose text-[15.5px] leading-relaxed"
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
@@ -1181,9 +1121,9 @@ export function TabletopView({
                 ? normalizeEconomy(bundle.campaign.combatState.actionEconomy).actionUsed
                   ? "Acción gastada · Habla o provoca gratis, usa Bonus/Mov, o pulsa Terminar Turno"
                   : "Habla gratis en combate o describe una maniobra creativa (usa tu Acción)..."
-                : "¿Qué haces? (Enter para actuar · /ooc, /roll, /nota · Ctrl+K Compendio)"
+                : "Describe lo que haces…  (/ooc para hablar con el Master)"
           }
-          className="resize-none border border-amber-500/25 bg-black/50 placeholder:text-stone-500 focus:border-[#e6be72] focus:outline-none disabled:opacity-50"
+          className="resize-none border border-[var(--line-2)] bg-[rgba(10,11,13,.6)] placeholder:italic placeholder:text-stone-600 focus:border-[var(--gold-dim)] focus:outline-none disabled:opacity-50"
         />
         <button
           type="submit"
@@ -1193,7 +1133,7 @@ export function TabletopView({
             !input.trim() ||
             Boolean(bundle.campaign.pendingRoll)
           }
-          className="brass-button inline-flex h-[48px] items-center gap-1.5 rounded-2xl px-5 text-sm font-bold disabled:opacity-40 cursor-pointer"
+          className="brass-button inline-flex h-[52px] items-center gap-1.5 rounded-[4px] px-4 text-[13px] disabled:opacity-40 cursor-pointer"
         >
           <Send className="h-4 w-4" />
           <span className="hidden sm:inline">Actuar</span>
@@ -1201,6 +1141,22 @@ export function TabletopView({
       </form>
     </div>
   );
+
+  // Number keys pick one of the DM's suggested choices (outside text fields and combat)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = document.activeElement as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || busy || rolling || inCombat || bundle.campaign.pendingRoll) return;
+      const n = Number(e.key);
+      if (n >= 1 && n <= Math.min(4, suggestedActions.length)) {
+        e.preventDefault();
+        void sendAction(suggestedActions[n - 1]);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   // Throwing damage follows the hit straight away, once the attack dice have been shown
   useEffect(() => {
@@ -1213,241 +1169,112 @@ export function TabletopView({
 
   return (
     <div className="flex h-screen flex-col overflow-hidden">
-      {/* Slim Floating Liquid-Glass Top Bar */}
-      <header className="liquid-glass z-20 flex shrink-0 items-center justify-between gap-3 border-x-0 border-t-0 px-4 py-2.5">
-        <div className="flex min-w-0 items-center gap-3">
-          <button
-            type="button"
-            onClick={onExit}
-            className="brass-pill inline-flex shrink-0 items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs text-amber-100 hover:brightness-110 cursor-pointer"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" /> Hub
-          </button>
-          <div className="min-w-0">
-            <h1 className="truncate font-display text-sm font-bold text-[#f4d48c] sm:text-base">
-              {bundle.campaign.title}
-            </h1>
-            <p className="hidden items-center gap-2 truncate text-[11px] text-stone-400 sm:flex">
-              <span className="inline-flex items-center gap-1">
-                <MapPin className="h-3 w-3 text-[#c59648]" />
-                {bundle.campaign.currentLocation}
-              </span>
-              <span>·</span>
-              <span className="inline-flex items-center gap-1">
-                <Clock className="h-3 w-3 text-[#c59648]" />
-                {bundle.campaign.inWorldTime}
-              </span>
-            </p>
+      {/* Top bar: where you are, the initiative in combat, and the tools as quiet icons */}
+      <header className="relative z-20 flex h-16 shrink-0 items-center gap-4 border-b border-[var(--line)] bg-[linear-gradient(180deg,rgba(10,11,13,.96),rgba(10,11,13,.7))] px-5">
+        <button
+          type="button"
+          onClick={onExit}
+          title="Volver a tus partidas"
+          className="grid h-8 w-8 shrink-0 place-items-center rounded-[4px] border border-transparent text-stone-400 hover:border-[var(--line-2)] hover:text-stone-100 cursor-pointer"
+        >
+          <ArrowLeft className="h-4 w-4" />
+        </button>
+        <div className={`min-w-0 ${inCombat ? "max-w-[260px] shrink" : ""}`}>
+          <div className="flex items-baseline gap-2.5">
+            <h1 className="truncate font-display text-[19px] leading-none text-stone-100">{bundle.campaign.currentLocation}</h1>
+            {!inCombat && <span className="hidden truncate text-[12px] text-stone-600 lg:inline">{bundle.campaign.title}</span>}
+          </div>
+          <div className="mt-1 flex items-center gap-1.5 text-[11.5px] text-stone-500">
+            <Clock className="h-3 w-3" /> {bundle.campaign.inWorldTime}
           </div>
         </div>
 
-        {/* Center Spotlight Search Trigger (Ctrl + K) */}
-        <button
-          type="button"
-          onClick={() => openCompendium("all")}
-          className="brass-pill hidden max-w-sm flex-1 items-center justify-between gap-3 rounded-2xl px-3.5 py-1.5 text-xs text-stone-300 transition hover:border-amber-400/55 hover:text-amber-100 md:flex cursor-pointer"
-        >
-          <span className="flex items-center gap-2">
-            <Search className="h-3.5 w-3.5 text-[#e6be72]" />
-            <span>Compendio: PNJs, ciudades, equipo, lore...</span>
-          </span>
-          <kbd className="rounded border border-amber-500/30 bg-black/40 px-1.5 py-0.5 font-mono text-[10px] text-[#f4d48c]">
-            Ctrl+K
-          </kbd>
-        </button>
+        {inCombat ? (
+          <div className="hidden min-w-0 flex-1 justify-center overflow-hidden md:flex">
+            <InitiativeRibbon combat={bundle.campaign.combatState} />
+          </div>
+        ) : (
+          <div className="flex-1" />
+        )}
 
-        {/* Compact Right Controls */}
-        <div className="flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => openCompendium("all")}
-            title="Abrir Compendio / Wiki (Ctrl+K)"
-            className="brass-pill inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs text-amber-200 md:hidden cursor-pointer"
-          >
-            <Search className="h-3.5 w-3.5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setAudioEnabled((v) => !v)}
-            title="Audio ambiental reactivo"
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs transition cursor-pointer ${
-              audioEnabled
-                ? "border-emerald-400/45 bg-emerald-500/15 text-emerald-200"
-                : "border-amber-500/20 bg-white/[0.03] text-stone-400 hover:border-amber-400/45 hover:text-amber-200"
-            }`}
-          >
-            {audioEnabled ? (
-              <Volume2 className="h-3.5 w-3.5" />
-            ) : (
-              <VolumeX className="h-3.5 w-3.5" />
-            )}
-          </button>
-
-          <a
-            href={`/api/campaigns/transfer?id=${encodeURIComponent(bundle.campaign.id)}`}
-            title="Exportar campaña (.grimoire.json)"
-            className="inline-flex items-center rounded-xl border border-amber-500/20 bg-white/[0.03] p-1.5 text-stone-400 hover:border-amber-400/45 hover:text-amber-200"
-          >
-            <Download className="h-3.5 w-3.5" />
-          </a>
-
-          <button
-            type="button"
-            onClick={handleUndoTurn}
-            disabled={busy || rolling || bundle.messages.length <= 1}
-            title="Deshacer último turno"
-            className="inline-flex items-center rounded-xl border border-amber-500/20 bg-white/[0.03] p-1.5 text-stone-400 hover:border-amber-400/45 hover:text-amber-200 disabled:opacity-40 cursor-pointer"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            className="brass-pill inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-[#f4d48c] hover:brightness-110 cursor-pointer"
-          >
-            <Cpu className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">IA</span>
-          </button>
-        </div>
-      </header>
-
-      {/* Minimal Floating Hero HUD Bar (Replaces bulky permanent left & right sidebars!) */}
-      <div className="z-10 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber-500/15 bg-black/30 px-4 py-2 backdrop-blur-md">
-        <div className="flex flex-wrap items-center gap-3">
-          {/* Clickable Hero Pill -> Opens Spacious Character & Equipment Modal */}
-          <button
-            type="button"
-            onClick={() => setCharacterModalOpen(true)}
-            className="group flex items-center gap-2.5 rounded-xl border border-amber-400/25 bg-white/[0.04] px-3 py-1 text-left transition hover:border-amber-400/60 hover:bg-amber-500/10 cursor-pointer"
-          >
-            <div>
-              <div className="font-display text-xs font-bold text-[#f4d48c] group-hover:text-amber-100">
-                {bundle.character.name}
-              </div>
-              <div className="text-[10px] text-stone-400">
-                {bundle.character.className} Nv.{bundle.character.level}
-              </div>
-            </div>
-
-            {/* Compact HP Bar */}
-            <div className="w-24">
-              <div className="flex items-center justify-between font-mono text-[10px]">
-                <span className="flex items-center gap-0.5 text-rose-300">
-                  <Heart className="h-2.5 w-2.5 fill-rose-500/40" /> PG
-                </span>
-                <span className="font-bold text-stone-100">
-                  {bundle.character.currentHp}/{bundle.character.maxHp}
-                </span>
-              </div>
-              <div className="mt-0.5 h-1.5 overflow-hidden rounded-full bg-stone-800">
-                <div
-                  className={`h-full transition-all ${
-                    hpPct > 50
-                      ? "bg-emerald-400"
-                      : hpPct > 25
-                        ? "bg-amber-400"
-                        : "bg-rose-500"
-                  }`}
-                  style={{ width: `${hpPct}%` }}
-                />
-              </div>
-            </div>
-
-            <div className="hidden items-center gap-2 border-l border-amber-500/20 pl-2.5 font-mono text-[11px] sm:flex">
-              <span className="flex items-center gap-0.5 text-[#f4d48c]" title="Clase de Armadura">
-                <Shield className="h-3 w-3" /> {bundle.character.ac}
-              </span>
-              <span className="flex items-center gap-0.5 text-amber-300" title="Oro">
-                <Coins className="h-3 w-3" /> {bundle.character.gold}
-              </span>
-              <span className="text-emerald-300" title="Percepción Pasiva">
-                PP {getPassivePerception(bundle.character)}
-              </span>
-            </div>
-          </button>
-
-          {bundle.character.conditions.map((c) => (
-            <span
-              key={c}
-              title={CONDITIONS[c]?.hint}
-              className="rounded-md border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[10px] font-semibold text-rose-200"
-            >
-              {CONDITIONS[c]?.name || c}
-            </span>
-          ))}
-        </div>
-
-        {/* Clean Modal Quick Launchers (+ Combat 3D Tabletop View Switchers!) */}
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1">
           {inCombat && (
             <>
               <button
                 type="button"
-                onClick={() =>
-                  setCombatViewMode((m) => (m === "board" ? "chronicle" : "board"))
-                }
-                className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
-                  combatViewMode === "board"
-                    ? "brass-button"
-                    : "brass-pill text-[#f4d48c]"
+                onClick={() => setCombatViewMode((m) => (m === "board" ? "chronicle" : "board"))}
+                title={combatViewMode === "board" ? "Ver solo la crónica" : "Ver el tablero"}
+                className={`inline-flex h-8 items-center gap-1.5 rounded-[4px] border px-2.5 text-[12px] cursor-pointer ${
+                  combatViewMode === "board" ? "border-[var(--gold-dim)] text-[var(--gold-2)]" : "border-[var(--line-2)] text-stone-400 hover:text-stone-100"
                 }`}
               >
-                <Box className="h-3.5 w-3.5" />
-                {combatViewMode === "board" ? "Tablero 2D" : "Ver Tablero 2D"}
+                <Box className="h-3.5 w-3.5" /> Tablero
               </button>
               {combatViewMode === "board" && (
                 <button
                   type="button"
                   onClick={() => setCombatChatOpen((v) => !v)}
-                  className={`brass-pill inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-semibold cursor-pointer ${
-                    combatChatOpen ? "text-[#f4d48c]" : "text-stone-400"
+                  title={combatChatOpen ? "Ocultar la crónica" : "Mostrar la crónica"}
+                  className={`grid h-8 w-8 place-items-center rounded-[4px] border cursor-pointer ${
+                    combatChatOpen ? "border-[var(--line-2)] text-stone-100" : "border-transparent text-stone-500 hover:text-stone-100"
                   }`}
-                  title="Mostrar / ocultar panel lateral de crónica y chat"
                 >
-                  <MessageSquare className="h-3.5 w-3.5" />
-                  {combatChatOpen ? "Ocultar Chat" : "Abrir Chat"}
+                  <MessageSquare className="h-4 w-4" />
                 </button>
               )}
+              <span className="mx-1.5 h-5 w-px bg-[var(--line-2)]" />
             </>
           )}
-          {bundle.character.xp >= xpForNextLevel(bundle.character.level) && (
+          {[
+            { icon: <Search className="h-4 w-4" />, title: "Compendio (Ctrl+K)", onClick: () => openCompendium("all") },
+            { icon: <Backpack className="h-4 w-4" />, title: "Ficha y equipo", onClick: () => setCharacterModalOpen(true) },
+            { icon: <Compass className="h-4 w-4" />, title: `Mundo: ${bundle.npcs.filter((n) => n.statblock?.discovered !== false).length} PNJ, ${bundle.locations.filter((l) => l.discovered !== false).length} lugares`, onClick: () => openCompendium("npcs") },
+            { icon: audioEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />, title: audioEnabled ? "Silenciar el ambiente" : "Activar el sonido ambiente", onClick: () => setAudioEnabled((v) => !v), on: audioEnabled },
+            { icon: <RotateCcw className="h-4 w-4" />, title: "Deshacer el último turno", onClick: handleUndoTurn, disabled: busy || rolling || bundle.messages.length <= 1 },
+          ].map((b) => (
             <button
+              key={b.title}
               type="button"
-              onClick={() => setLevelUpOpen(true)}
-              className="brass-button inline-flex animate-pulse items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold cursor-pointer"
+              onClick={b.onClick}
+              disabled={b.disabled}
+              title={b.title}
+              aria-label={b.title}
+              className={`grid h-8 w-8 place-items-center rounded-[4px] border border-transparent hover:border-[var(--line-2)] hover:text-stone-100 disabled:opacity-35 cursor-pointer ${
+                b.on ? "text-[var(--gold-2)]" : "text-stone-400"
+              }`}
             >
-              <Sparkles className="h-3.5 w-3.5" /> ¡Subir a Nv.{bundle.character.level + 1}!
+              {b.icon}
             </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setCharacterModalOpen(true)}
-            className="brass-pill inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold text-amber-100 hover:brightness-110 cursor-pointer"
-          >
-            <Backpack className="h-3.5 w-3.5 text-[#e6be72]" /> Ficha y Equipo
-          </button>
-          <button
-            type="button"
-            onClick={() => openCompendium("npcs")}
-            className="brass-pill inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-stone-200 hover:text-amber-100 cursor-pointer"
-          >
-            <Compass className="h-3.5 w-3.5 text-[#e6be72]" /> Wiki (
-            {bundle.npcs.filter((n) => n.statblock?.discovered !== false).length} PNJ ·{" "}
-            {bundle.locations.filter((l) => l.discovered !== false).length} Lug.)
-          </button>
+          ))}
           <a
             href="/api/manual/pdf"
             target="_blank"
             rel="noopener noreferrer"
-            title="Abrir el Manual del Jugador D&D 5e y Atlas de Faerûn en PDF"
-            className="brass-pill inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-amber-200 hover:brightness-110"
+            title="Manual del Jugador y atlas (PDF)"
+            aria-label="Manual del Jugador y atlas (PDF)"
+            className="grid h-8 w-8 place-items-center rounded-[4px] border border-transparent text-stone-400 hover:border-[var(--line-2)] hover:text-stone-100"
           >
-            <BookOpen className="h-3.5 w-3.5 text-[#e6be72]" /> Manual PDF
+            <BookOpen className="h-4 w-4" />
           </a>
+          <a
+            href={`/api/campaigns/transfer?id=${encodeURIComponent(bundle.campaign.id)}`}
+            title="Exportar la partida"
+            aria-label="Exportar la partida"
+            className="grid h-8 w-8 place-items-center rounded-[4px] border border-transparent text-stone-400 hover:border-[var(--line-2)] hover:text-stone-100"
+          >
+            <Download className="h-4 w-4" />
+          </a>
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            title="Ajustes"
+            aria-label="Ajustes"
+            className="grid h-8 w-8 place-items-center rounded-[4px] border border-transparent text-stone-400 hover:border-[var(--line-2)] hover:text-stone-100 cursor-pointer"
+          >
+            <Settings2 className="h-4 w-4" />
+          </button>
         </div>
-      </div>
+      </header>
 
       {/* Main Content Area: Full-Screen 3D Tactical Tabletop during Combat OR Immersive Chronicle */}
       <div
@@ -1456,13 +1283,25 @@ export function TabletopView({
             ? combatChatOpen
               ? "lg:grid-cols-[minmax(0,1fr)_400px] xl:grid-cols-[minmax(0,1fr)_440px]"
               : "grid-cols-1"
-            : "grid-cols-1"
+            : "grid-cols-1 xl:grid-cols-[296px_minmax(0,1fr)_316px]"
         }`}
       >
+        {/* Left column: the party */}
+        {!boardMode && (
+          <aside className="hidden min-h-0 overflow-y-auto px-5 pb-6 pt-7 xl:block">
+            <PartyPanel
+              character={bundle.character}
+              companions={bundle.companions}
+              canLevelUp={bundle.character.xp >= xpForNextLevel(bundle.character.level)}
+              onOpenSheet={() => setCharacterModalOpen(true)}
+              onLevelUp={() => setLevelUpOpen(true)}
+            />
+          </aside>
+        )}
+
         {/* DOMINANT 3D TACTICAL TABLETOP STAGE (Active in Combat Board Mode!) */}
         {inCombat && combatViewMode === "board" && (
-          <section className="relative flex h-full min-h-0 flex-col overflow-hidden border-r border-amber-500/20">
-            <InitiativeRibbon combat={bundle.campaign.combatState} />
+          <section className="relative flex h-full min-h-0 flex-col overflow-hidden border-r border-[var(--line)]">
 
             <div className="relative min-h-0 flex-1">
               <TacticalBattlemap2D
@@ -1532,7 +1371,7 @@ export function TabletopView({
             </div>
 
             {/* Command console under the board: last narration, actions and the improvisation box */}
-            <div className="shrink-0 border-t border-amber-500/20 bg-black/60 backdrop-blur-xl">
+            <div className="shrink-0 border-t border-[var(--line)] bg-[var(--ink-0)]">
               {!combatChatOpen && (busy || rolling || lastNarration) && (
                 <button
                   type="button"
@@ -1541,9 +1380,9 @@ export function TabletopView({
                   className="flex w-full items-start gap-2 border-b border-amber-500/10 px-4 py-2 text-left text-xs text-stone-300 hover:bg-white/5 cursor-pointer"
                 >
                   {busy || rolling ? (
-                    <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-[#e6be72]" />
+                    <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-[#e2c48f]" />
                   ) : (
-                    <BookOpen className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#e6be72]" />
+                    <BookOpen className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#e2c48f]" />
                   )}
                   <span className="line-clamp-2 font-prose leading-relaxed">
                     {busy || rolling
@@ -1594,16 +1433,11 @@ export function TabletopView({
         {/* Chronicle & Roleplay Composer (Full-width outside combat, or sleek right drawer in 3D Combat Mode!) */}
         {(!inCombat || combatViewMode === "chronicle" || combatChatOpen) && (
         <main className="flex h-full min-h-0 flex-col overflow-hidden">
-          {inCombat && combatViewMode === "chronicle" && (
-            <InitiativeRibbon combat={bundle.campaign.combatState} />
-          )}
 
           {/* Chronicle Messages */}
           {boardMode && (
-            <div className="flex shrink-0 items-center justify-between border-b border-amber-500/15 bg-black/30 px-4 py-2">
-              <span className="flex items-center gap-1.5 font-display text-[11px] font-semibold uppercase tracking-[0.14em] text-[#e6be72]">
-                <BookOpen className="h-3.5 w-3.5" /> Crónica del combate
-              </span>
+            <div className="flex shrink-0 items-center justify-between border-b border-[var(--line)] px-4 py-2.5">
+              <span className="label">Crónica del combate</span>
               <button
                 type="button"
                 onClick={() => setCombatChatOpen(false)}
@@ -1614,20 +1448,18 @@ export function TabletopView({
               </button>
             </div>
           )}
-          <div className={`flex-1 overflow-y-auto ${boardMode ? "chronicle-compact px-3 py-4" : "px-4 py-6 sm:px-10"}`}>
-            <div className={`mx-auto max-w-3xl ${boardMode ? "space-y-3" : "space-y-5"}`}>
+          <div className={`flex-1 overflow-y-auto ${boardMode ? "chronicle-compact px-4 py-5" : "chronicle-fade px-5 pb-6 pt-10 sm:px-8"}`}>
+            <div className={`mx-auto max-w-[44rem] ${boardMode ? "space-y-4" : "space-y-7"}`}>
               {bundle.messages.map((msg) => {
                 if (msg.role === "user") {
                   return (
                     <div key={msg.id} className="flex justify-end">
-                      <div className="liquid-glass max-w-[82%] rounded-2xl rounded-tr-sm border-amber-400/35 bg-amber-500/10 px-4 py-3 text-sm text-amber-50">
-                        <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold text-[#e6be72]">
-                          <User className="h-3 w-3" /> {bundle.character.name}
-                        </div>
-                        <div className="whitespace-pre-wrap leading-relaxed">
-                          <RichChronicleText text={msg.content} lore={loreIndex} />
-                        </div>
+                      <div className="ml-auto max-w-[80%] text-right">
+                      <div className="label mb-1.5">{bundle.character.name}</div>
+                      <div className="whitespace-pre-wrap font-prose text-[15.5px] italic leading-relaxed text-stone-400">
+                        <RichChronicleText text={msg.content} lore={loreIndex} />
                       </div>
+                    </div>
                     </div>
                   );
                 }
@@ -1639,13 +1471,13 @@ export function TabletopView({
                   return (
                     <div key={msg.id} className="mx-auto max-w-2xl">
                       {msg.metadata?.rollResult ? (
-                        <RollBadge roll={msg.metadata.rollResult} />
+                        <RollLine roll={msg.metadata.rollResult} />
                       ) : isOocMsg ? (
-                        <div className="liquid-glass rounded-2xl border-indigo-400/35 bg-indigo-950/35 px-4 py-3 text-xs leading-relaxed text-indigo-100">
+                        <div className="rounded-r-[3px] border-l-2 border-[var(--arcane)] bg-[rgba(121,184,201,.05)] px-4 py-3 text-[13px] leading-relaxed text-stone-300">
                           <RichChronicleText text={msg.content} lore={loreIndex} />
                         </div>
                       ) : (
-                        <div className="rounded-xl border border-amber-500/15 bg-black/35 px-4 py-2 text-center text-xs text-stone-300 backdrop-blur-sm">
+                        <div className="flex items-center gap-3 text-[12px] text-stone-500 before:h-px before:flex-1 before:bg-[var(--line)] after:h-px after:flex-1 after:bg-[var(--line)]">
                           <RichChronicleText text={msg.content} lore={loreIndex} />
                         </div>
                       )}
@@ -1654,47 +1486,37 @@ export function TabletopView({
                 }
 
                 return (
-                  <article
-                    key={msg.id}
-                    className="liquid-glass rounded-3xl p-6 transition"
-                  >
-                    <div className="mb-3 flex items-center justify-between text-[11px] text-stone-400">
-                      <span className="flex items-center gap-1.5 font-display font-semibold uppercase tracking-[0.14em] text-[#e6be72]">
-                        <BookOpen className="h-3.5 w-3.5" /> Dungeon Master
-                      </span>
-                      {msg.metadata?.modelUsed && (
-                        <span className="font-mono text-[10px] text-stone-500">
-                          {msg.metadata.modelUsed}
-                        </span>
-                      )}
-                    </div>
-
+                  <article key={msg.id} className="group">
                     {msg.metadata?.rollResult && (
-                      <RollBadge roll={msg.metadata.rollResult} />
+                      <RollLine roll={msg.metadata.rollResult} />
                     )}
 
-                    <div className="font-prose text-[16px] leading-[1.85] text-[#f0e8d8]">
-                      <RichChronicleText text={msg.content} lore={loreIndex} />
+                    <div className={`font-prose text-[#e4ddcf] ${boardMode ? "text-[15px] leading-[1.7]" : "text-[17.5px] leading-[1.78]"}`}>
+                      <RichChronicleText text={msg.content.split(/\n\s*-*\s*ACCIONES\s*-{2,}/)[0]} lore={loreIndex} />
                     </div>
 
                     {msg.metadata?.stateChanges &&
                       msg.metadata.stateChanges.length > 0 && (
-                        <div className="mt-4 flex flex-wrap gap-1.5 border-t border-amber-500/15 pt-3">
+                        <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-stone-500">
                           {msg.metadata.stateChanges.map((change, idx) => (
-                            <span
-                              key={idx}
-                              className="brass-pill rounded-md px-2 py-0.5 font-mono text-[11px] text-amber-200/90"
-                            >
-                              {change}
+                            <span key={idx} className="inline-flex items-center gap-1.5">
+                              <span className="h-[5px] w-[5px] rotate-45 bg-[var(--gold-dim)]" />
+                              {stripEmoji(change)}
                             </span>
                           ))}
                         </div>
                       )}
 
+                    {msg.metadata?.modelUsed && (
+                      <div className="mt-1.5 text-[10.5px] text-stone-700 opacity-0 transition group-hover:opacity-100">
+                        {msg.metadata.modelUsed}
+                      </div>
+                    )}
+
                     {msg.metadata?.sources && msg.metadata.sources.length > 0 && (
                       <details className="mt-3 text-[11px] text-stone-400">
                         <summary className="cursor-pointer select-none text-stone-500 hover:text-stone-300">
-                          📖 Consultado en tus libros ({msg.metadata.sources.length})
+                          Consultado en tus libros ({msg.metadata.sources.length})
                         </summary>
                         <ul className="mt-1 space-y-0.5 pl-4">
                           {msg.metadata.sources.map((s) => (
@@ -1709,55 +1531,42 @@ export function TabletopView({
 
               {/* Optimistic User Action */}
               {optimisticUserMsg && (
-                <div className="flex justify-end">
-                  <div className="liquid-glass max-w-[82%] rounded-2xl rounded-tr-sm border-amber-400/35 px-4 py-3 text-sm text-amber-50 opacity-90">
-                    <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold text-[#e6be72]">
-                      <User className="h-3 w-3" /> {bundle.character.name}
+                <div className="flex justify-end opacity-80">
+                  <div className="ml-auto max-w-[80%] text-right">
+                      <div className="label mb-1.5">{bundle.character.name}</div>
+                      <div className="whitespace-pre-wrap font-prose text-[15.5px] italic leading-relaxed text-stone-400">
+                        <RichChronicleText text={optimisticUserMsg} lore={loreIndex} />
+                      </div>
                     </div>
-                    <div className="whitespace-pre-wrap leading-relaxed">
-                      <RichChronicleText text={optimisticUserMsg} lore={loreIndex} />
-                    </div>
-                  </div>
                 </div>
               )}
 
               {/* Live Streaming Narrator Card */}
               {(visibleStreamingProse || streamingRoll) && (
-                <article className="liquid-glass-strong rounded-3xl p-6">
-                  <div className="mb-3 flex items-center justify-between text-[11px] text-[#e6be72]">
-                    <span className="flex items-center gap-1.5 font-display font-semibold uppercase tracking-[0.14em]">
-                      <BookOpen className="h-3.5 w-3.5" /> Dungeon Master
-                    </span>
-                    <span className="flex items-center gap-1 text-[10px]">
-                      <Loader2 className="h-3 w-3 animate-spin" /> En vivo
-                    </span>
-                  </div>
-
-                  {streamingRoll && <RollBadge roll={streamingRoll} />}
+                <article>
+                  {streamingRoll && <RollLine roll={streamingRoll} />}
 
                   {visibleStreamingProse ? (
-                    <div className="font-prose text-[16px] leading-[1.85] text-[#f0e8d8]">
+                    <div className={`font-prose text-[#e4ddcf] ${boardMode ? "text-[15px] leading-[1.7]" : "text-[17.5px] leading-[1.78]"}`}>
                       <RichChronicleText
                         text={visibleStreamingProse}
                         lore={loreIndex}
                       />
-                      <span className="ml-1 inline-block h-4 w-1.5 animate-pulse bg-[#e6be72] align-middle" />
+                      <span className="ml-1 inline-block h-[1.1em] w-[2px] animate-pulse bg-[var(--gold)] align-[-0.15em]" />
                     </div>
                   ) : (
                     <div className="flex items-center gap-2 text-xs text-stone-400">
-                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[#e6be72]" />
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[#e2c48f]" />
                       {phaseLabel || "Narrando..."}
                     </div>
                   )}
 
                   {streamingStateChanges.length > 0 && (
-                    <div className="mt-4 flex flex-wrap gap-1.5 border-t border-amber-500/15 pt-3">
+                    <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-stone-500">
                       {streamingStateChanges.map((change, idx) => (
-                        <span
-                          key={idx}
-                          className="brass-pill rounded-md px-2 py-0.5 font-mono text-[11px] text-amber-200/90"
-                        >
-                          {change}
+                        <span key={idx} className="inline-flex items-center gap-1.5">
+                          <span className="h-[5px] w-[5px] rotate-45 bg-[var(--gold-dim)]" />
+                          {stripEmoji(change)}
                         </span>
                       ))}
                     </div>
@@ -1766,9 +1575,26 @@ export function TabletopView({
               )}
 
               {(busy || rolling) && !visibleStreamingProse && !streamingRoll && (
-                <div className="liquid-glass flex items-center gap-2.5 rounded-2xl px-4 py-3 text-xs text-[#f4d48c]">
-                  <Loader2 className="h-4 w-4 animate-spin text-[#e6be72]" />
+                <div className="flex items-center gap-2.5 text-[12.5px] text-stone-500">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--gold)]" />
                   <span>{phaseLabel || "Procesando turno..."}</span>
+                </div>
+              )}
+
+              {/* What the DM suggests next, as numbered choices (keys 1–4 when the box is empty) */}
+              {!busy && !rolling && !inCombat && !bundle.campaign.pendingRoll && suggestedActions.length > 0 && (
+                <div className="space-y-0.5 pt-1">
+                  {suggestedActions.slice(0, 4).map((a, i) => (
+                    <button
+                      key={a}
+                      type="button"
+                      onClick={() => void sendAction(a)}
+                      className="flex w-full items-baseline gap-3.5 rounded-[3px] px-3 py-2 text-left font-prose text-[15.5px] leading-snug text-stone-400 transition hover:bg-[linear-gradient(90deg,rgba(200,163,107,.09),transparent_80%)] hover:text-stone-100 cursor-pointer"
+                    >
+                      <span className="tabular min-w-3 font-sans text-[12px] font-medium text-[var(--gold)]">{i + 1}</span>
+                      <span>{a}</span>
+                    </button>
+                  ))}
                 </div>
               )}
 
@@ -1780,7 +1606,7 @@ export function TabletopView({
 
           {/* Clean Liquid-Glass Floating Action Composer */}
           {!boardMode && (
-          <div className="shrink-0 border-t border-amber-500/15 bg-black/35 px-4 py-3 backdrop-blur-xl">
+          <div className="shrink-0 px-5 pb-5 pt-2 sm:px-8">
             {inCombat && combatViewMode === "chronicle" && !bundle.campaign.pendingRoll && (
               <CombatActionDock
                 combat={bundle.campaign.combatState}
@@ -1820,6 +1646,14 @@ export function TabletopView({
           </div>
           )}
         </main>
+        )}
+
+        {/* Right column: where you are and what you are after */}
+        {!boardMode && (
+          <aside className="hidden min-h-0 space-y-4 overflow-y-auto px-5 pb-6 pt-7 xl:block">
+            <PlacePanel place={bundle.campaign.currentLocation} time={bundle.campaign.inWorldTime} region={bundle.locations.find((l) => l.name === bundle.campaign.currentLocation)?.region} />
+            <QuestPanel quests={bundle.quests} onOpenJournal={() => openCompendium("all")} />
+          </aside>
         )}
       </div>
 

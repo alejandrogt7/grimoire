@@ -319,10 +319,10 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
       {/* LIVE CINEMATIC WORLD FORGE RITUAL SCREEN */}
       {forgeProgress ? (
         <div className="relative z-20 flex flex-1 flex-col items-center justify-center px-6 text-center animate-fade-in">
-          <div className="mb-3 text-[11px] font-semibold uppercase tracking-[0.35em] text-[#e6be72]">
+          <div className="mb-3 text-[11px] font-semibold uppercase tracking-[0.35em] text-[#e2c48f]">
             Forja del Mundo · Fase {forgeProgress.phase} de {forgeProgress.totalPhases}
           </div>
-          <h1 className="max-w-2xl font-display text-3xl font-bold text-amber-50 drop-shadow-[0_4px_24px_rgba(230,190,114,0.25)] sm:text-4xl">
+          <h1 className="max-w-2xl font-display text-3xl font-bold text-amber-50 sm:text-4xl">
             {forgeProgress.title}
           </h1>
           <p className="mt-3 max-w-xl text-sm text-stone-300">
@@ -332,7 +332,7 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
           {/* Progress bar */}
           <div className="mt-8 h-1.5 w-full max-w-md overflow-hidden rounded-full bg-white/10">
             <div
-              className="h-full rounded-full bg-gradient-to-r from-[#b88635] via-[#f4d48c] to-[#e6be72] transition-all duration-700"
+              className="h-full rounded-full bg-gradient-to-r from-[#b88635] via-[#ead3a6] to-[#e2c48f] transition-all duration-700"
               style={{
                 width: `${Math.round((forgeProgress.phase / forgeProgress.totalPhases) * 100)}%`,
               }}
@@ -376,7 +376,7 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
           </div>
 
           <div className="mt-8 inline-flex items-center gap-2 text-xs text-stone-400">
-            <Loader2 className="h-4 w-4 animate-spin text-[#e6be72]" />
+            <Loader2 className="h-4 w-4 animate-spin text-[#e2c48f]" />
             <span>
               La IA está construyendo un mundo único y persistente (puede tardar 1–3 minutos en local)...
             </span>
@@ -393,11 +393,11 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
           className="inline-flex items-center gap-2 text-xs font-medium tracking-wider text-stone-400 uppercase transition hover:text-amber-200 cursor-pointer"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
-          {step === 0 ? "Salir al Hub" : "Anterior"}
+          {step === 0 ? "Volver" : "Anterior"}
         </button>
 
         <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.22em]">
-          <span className={isEpicAct ? "text-[#e6be72]" : "text-stone-400"}>
+          <span className={isEpicAct ? "text-[#e2c48f]" : "text-stone-400"}>
             {isEpicAct ? "Acto I · El Viajero" : "Acto II · El Mundo"}
           </span>
           <span className="text-stone-600">/</span>
@@ -420,10 +420,10 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
         {/* ─── STEP 0: NAME (Pure Skyrim Opening Question) ─── */}
         {step === 0 && (
           <div key="step-0" className="w-full max-w-2xl text-center animate-fade-in">
-            <div className="mb-4 text-[11px] font-semibold uppercase tracking-[0.35em] text-[#e6be72]/80">
+            <div className="mb-4 text-[11px] font-semibold uppercase tracking-[0.35em] text-[#e2c48f]/80">
               Antes de cruzar el umbral
             </div>
-            <h1 className="font-display text-4xl font-bold tracking-wide text-amber-50 drop-shadow-[0_4px_24px_rgba(230,190,114,0.22)] sm:text-5xl">
+            <h1 className="font-display text-4xl font-bold tracking-wide text-amber-50 sm:text-5xl">
               ¿Cuál es tu nombre?
             </h1>
             <p className="mt-3 text-sm text-stone-400">
@@ -443,7 +443,7 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
                   }
                 }}
                 placeholder="Escribe tu nombre..."
-                className="w-full max-w-md border-b-2 border-[#e6be72]/50 bg-transparent pb-3 text-center font-display text-3xl font-bold tracking-wider text-amber-100 placeholder:text-stone-600 focus:border-[#f4d48c] focus:outline-none sm:text-4xl"
+                className="w-full max-w-md border-b-2 border-[#e2c48f]/50 bg-transparent pb-3 text-center font-display text-3xl font-bold tracking-wider text-amber-100 placeholder:text-stone-600 focus:border-[#ead3a6] focus:outline-none sm:text-4xl"
               />
 
               <button
@@ -451,7 +451,7 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
                 onClick={handleRandomName}
                 className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-3.5 py-1.5 text-xs text-stone-300 transition hover:border-amber-400/45 hover:text-amber-200 cursor-pointer"
               >
-                <Wand2 className="h-3.5 w-3.5 text-[#e6be72]" /> Inspirar un nombre
+                <Wand2 className="h-3.5 w-3.5 text-[#e2c48f]" /> Inspirar un nombre
               </button>
             </div>
 
@@ -459,7 +459,7 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
               <button
                 type="button"
                 onClick={goNext}
-                className="brass-button inline-flex items-center gap-2 rounded-full px-8 py-3 font-display text-sm font-bold tracking-widest uppercase shadow-[0_0_40px_rgba(230,190,114,0.22)] transition hover:scale-[1.02] cursor-pointer"
+                className="brass-button inline-flex items-center gap-2 rounded-full px-8 py-3 font-display text-sm font-bold tracking-widest uppercase transition hover:scale-[1.02] cursor-pointer"
               >
                 Continuar <ArrowRight className="h-4 w-4" />
               </button>
@@ -471,7 +471,7 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
         {step === 1 && (
           <div key="step-1" className="w-full space-y-7 text-center animate-fade-in">
             <div>
-              <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.3em] text-[#e6be72]/80">
+              <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.3em] text-[#e2c48f]/80">
                 {name || "Viajero"}
               </div>
               <h1 className="font-display text-3xl font-bold text-amber-50 sm:text-4xl">
@@ -495,7 +495,7 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
                         onClick={() => setRaceId(r.id)}
                         className={`rounded-xl border px-3.5 py-2.5 text-left transition backdrop-blur-md cursor-pointer ${
                           active
-                            ? "border-[#e6be72] bg-amber-500/15 text-amber-100 shadow-[0_0_24px_rgba(230,190,114,0.14)]"
+                            ? "border-[#e2c48f] bg-amber-500/15 text-amber-100"
                             : "border-white/10 bg-black/40 text-stone-300 hover:border-white/25"
                         }`}
                       >
@@ -529,7 +529,7 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
                         onClick={() => handleClassSelect(c.id)}
                         className={`rounded-xl border px-3.5 py-2.5 text-left transition backdrop-blur-md cursor-pointer ${
                           active
-                            ? "border-[#e6be72] bg-amber-500/15 text-amber-100 shadow-[0_0_24px_rgba(230,190,114,0.14)]"
+                            ? "border-[#e2c48f] bg-amber-500/15 text-amber-100"
                             : "border-white/10 bg-black/40 text-stone-300 hover:border-white/25"
                         }`}
                       >
@@ -568,7 +568,7 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
         {step === 2 && (
           <div key="step-2" className="w-full max-w-2xl space-y-6 text-center animate-fade-in">
             <div>
-              <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.3em] text-[#e6be72]/80">
+              <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.3em] text-[#e2c48f]/80">
                 Tu Presencia
               </div>
               <h1 className="font-display text-3xl font-bold text-amber-50 sm:text-4xl">
@@ -585,7 +585,7 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
               value={appearance}
               onChange={(e) => setAppearance(e.target.value)}
               placeholder="Ej: Alto y enjuto, capa gris manchada de ceniza, ojos claros y una cicatriz vieja en la mandíbula..."
-              className="w-full rounded-2xl border border-white/15 bg-black/45 px-5 py-4 text-center text-base text-amber-50 placeholder:text-stone-600 backdrop-blur-md focus:border-[#e6be72] focus:outline-none"
+              className="w-full rounded-2xl border border-white/15 bg-black/45 px-5 py-4 text-center text-base text-amber-50 placeholder:text-stone-600 backdrop-blur-md focus:border-[#e2c48f] focus:outline-none"
             />
 
             <div className="flex flex-wrap justify-center gap-1.5">
@@ -613,7 +613,7 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
                     onClick={() => setAlignment(al)}
                     className={`rounded-full border px-3 py-1 text-xs transition cursor-pointer ${
                       alignment === al
-                        ? "border-[#e6be72] bg-amber-500/20 text-amber-100"
+                        ? "border-[#e2c48f] bg-amber-500/20 text-amber-100"
                         : "border-white/10 bg-black/35 text-stone-400 hover:border-white/25"
                     }`}
                   >
@@ -639,7 +639,7 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
         {step === 3 && (
           <div key="step-3" className="w-full max-w-3xl space-y-6 text-center animate-fade-in">
             <div>
-              <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.3em] text-[#e6be72]/80">
+              <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.3em] text-[#e2c48f]/80">
                 Tu Pasado
               </div>
               <h1 className="font-display text-3xl font-bold text-amber-50 sm:text-4xl">
@@ -660,7 +660,7 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
                     onClick={() => setBackgroundId(bg.id)}
                     className={`rounded-xl border px-3.5 py-2 text-left transition backdrop-blur-md cursor-pointer ${
                       active
-                        ? "border-[#e6be72] bg-amber-500/20 text-amber-100"
+                        ? "border-[#e2c48f] bg-amber-500/20 text-amber-100"
                         : "border-white/10 bg-black/40 text-stone-300 hover:border-white/25"
                     }`}
                   >
@@ -677,7 +677,7 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
               value={backstory}
               onChange={(e) => setBackstory(e.target.value)}
               placeholder="Cuenta brevemente qué dejaste atrás, a quién le debes lealtad o venganza (opcional)..."
-              className="w-full rounded-2xl border border-white/15 bg-black/45 px-5 py-4 text-center text-sm text-amber-50 placeholder:text-stone-600 backdrop-blur-md focus:border-[#e6be72] focus:outline-none"
+              className="w-full rounded-2xl border border-white/15 bg-black/45 px-5 py-4 text-center text-sm text-amber-50 placeholder:text-stone-600 backdrop-blur-md focus:border-[#e2c48f] focus:outline-none"
             />
 
             <div className="flex flex-wrap justify-center gap-1.5">
@@ -709,7 +709,7 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
         {step === 4 && (
           <div key="step-4" className="w-full max-w-3xl space-y-7 text-center animate-fade-in">
             <div>
-              <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.3em] text-[#e6be72]/80">
+              <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.3em] text-[#e2c48f]/80">
                 Forja de Atributos
               </div>
               <h1 className="font-display text-3xl font-bold text-amber-50 sm:text-4xl">
@@ -730,9 +730,9 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
                 return (
                   <div
                     key={k}
-                    className="flex flex-col items-center rounded-2xl border border-[#e6be72]/30 bg-black/50 px-3 py-4 backdrop-blur-md"
+                    className="flex flex-col items-center rounded-2xl border border-[#e2c48f]/30 bg-black/50 px-3 py-4 backdrop-blur-md"
                   >
-                    <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#e6be72]">
+                    <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#e2c48f]">
                       {ABILITY_LABELS[k].short}
                     </div>
                     <div className="mt-1 font-display text-3xl font-bold text-amber-50">
@@ -811,7 +811,7 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
           <div key="step-5" className="w-full max-w-3xl space-y-6 animate-fade-in">
             <div className="text-center">
               <div className="mb-2 inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.25em] text-stone-400">
-                <Compass className="h-3.5 w-3.5 text-[#c59648]" /> El Escenario
+                <Compass className="h-3.5 w-3.5 text-[#c8a36b]" /> El Escenario
               </div>
               <h1 className="font-display text-2xl font-bold text-stone-100 sm:text-3xl">
                 ¿En qué mundo comienza tu historia?
@@ -957,7 +957,7 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
                     }
                   }}
                   placeholder="Ej: Crónica de Sangre y Ceniza"
-                  className="w-full rounded-xl border border-white/15 bg-black/50 px-4 py-3 font-display text-lg font-bold text-amber-100 focus:border-[#e6be72] focus:outline-none"
+                  className="w-full rounded-xl border border-white/15 bg-black/50 px-4 py-3 font-display text-lg font-bold text-amber-100 focus:border-[#e2c48f] focus:outline-none"
                 />
               </div>
 
@@ -969,7 +969,7 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
                   <select
                     value={tone}
                     onChange={(e) => setTone(e.target.value as CampaignTone)}
-                    className="w-full rounded-xl border border-white/15 bg-[#0e0d14] px-3 py-2 text-xs text-stone-100"
+                    className="w-full rounded-xl border border-white/15 bg-[#0f1114] px-3 py-2 text-xs text-stone-100"
                   >
                     <option value="grimdark">Grimdark (Oscuro)</option>
                     <option value="villain_conquest">Villano / Conquista</option>
@@ -986,7 +986,7 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
                   <select
                     value={lethality}
                     onChange={(e) => setLethality(e.target.value as CampaignLethality)}
-                    className="w-full rounded-xl border border-white/15 bg-[#0e0d14] px-3 py-2 text-xs text-stone-100"
+                    className="w-full rounded-xl border border-white/15 bg-[#0f1114] px-3 py-2 text-xs text-stone-100"
                   >
                     <option value="heroic">Heroica</option>
                     <option value="balanced">Equilibrada (5e)</option>
@@ -1001,7 +1001,7 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
                   <select
                     value={contentRating}
                     onChange={(e) => setContentRating(e.target.value as ContentRating)}
-                    className="w-full rounded-xl border border-white/15 bg-[#0e0d14] px-3 py-2 text-xs text-stone-100"
+                    className="w-full rounded-xl border border-white/15 bg-[#0f1114] px-3 py-2 text-xs text-stone-100"
                   >
                     <option value="standard">Estándar</option>
                     <option value="mature_dark">Madura / Oscura</option>
@@ -1013,7 +1013,7 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
               {/* Compact Hero Summary Strip */}
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/20 bg-amber-500/[0.06] px-4 py-2.5 text-xs">
                 <div className="flex items-center gap-2">
-                  <Swords className="h-4 w-4 text-[#e6be72]" />
+                  <Swords className="h-4 w-4 text-[#e2c48f]" />
                   <span className="font-display font-bold text-amber-100">
                     {name.trim() || "Kaelen Vane"}
                   </span>
@@ -1034,7 +1034,7 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
                 <label className="flex cursor-pointer items-start justify-between gap-3">
                   <div>
                     <div className="font-semibold text-amber-200">
-                      🌍 Forja Profunda del Mundo (Recomendado)
+                      Forja Profunda del Mundo (Recomendado)
                     </div>
                     <div className="mt-0.5 text-[11px] text-stone-400">
                       Pre-genera ciudades con gobernadores y mercados fijos, PNJs con fichas y bolsillos reales, compañeros, misiones ocultas y relojes vivos antes de empezar.
@@ -1068,7 +1068,7 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
                             onClick={() => setWorldScale(sc.id)}
                             className={`rounded-xl border p-2.5 text-left transition cursor-pointer ${
                               active
-                                ? "border-[#e6be72] bg-amber-500/15 shadow-[0_0_20px_rgba(230,190,114,0.16)]"
+                                ? "border-[#e2c48f] bg-amber-500/15"
                                 : "border-white/10 bg-black/35 hover:border-amber-400/35 hover:bg-white/[0.04]"
                             }`}
                           >
@@ -1089,9 +1089,9 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
                               </span>
                             </div>
                             <div className="mt-1 flex flex-wrap gap-1.5 font-mono text-[10px] text-amber-200/85">
-                              <span>🗺️ {sc.locationsRange}</span>
+                              <span>{sc.locationsRange}</span>
                               <span>·</span>
-                              <span>👥 {sc.npcsRange}</span>
+                              <span>{sc.npcsRange}</span>
                             </div>
                             <p className="mt-1 text-[10px] leading-snug text-stone-400">
                               {sc.description}
@@ -1116,7 +1116,7 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
                 type="button"
                 disabled={submitting}
                 onClick={handleCreate}
-                className="brass-button inline-flex items-center gap-2 rounded-full px-9 py-3.5 font-display text-sm font-bold tracking-widest uppercase shadow-[0_0_45px_rgba(230,190,114,0.28)] transition hover:scale-[1.02] disabled:opacity-50 cursor-pointer"
+                className="brass-button inline-flex items-center gap-2 rounded-full px-9 py-3.5 font-display text-sm font-bold tracking-widest uppercase transition hover:scale-[1.02] disabled:opacity-50 cursor-pointer"
               >
                 {submitting ? (
                   <>
@@ -1146,9 +1146,9 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
             <span
               className={`block h-1.5 rounded-full transition-all duration-300 ${
                 idx === step
-                  ? "w-9 bg-[#e6be72] shadow-[0_0_12px_rgba(230,190,114,0.7)]"
+                  ? "w-9 bg-[#e2c48f]"
                   : idx < step
-                    ? "w-4 bg-[#e6be72]/45 group-hover:bg-[#e6be72]/70"
+                    ? "w-4 bg-[#e2c48f]/45 group-hover:bg-[#e2c48f]/70"
                     : "w-3 bg-white/15 group-hover:bg-white/30"
               }`}
             />

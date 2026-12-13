@@ -16,7 +16,6 @@ import {
   Pencil,
   RefreshCw,
   Ruler,
-  Sparkles,
   Swords,
   Upload,
   X,
@@ -340,11 +339,11 @@ function renderBiomeFloorOffscreen(
           ctx.fillStyle = "rgba(244,212,140,0.12)";
           ctx.fillRect(px + 6, py, TILE_PX - 12, TILE_PX);
           if (x === Math.floor(cols / 2) - 1) {
-            ctx.fillStyle = "#d4a353";
+            ctx.fillStyle = "#c8a36b";
             ctx.fillRect(px + 3, py, 3, TILE_PX);
           }
           if (x === Math.floor(cols / 2)) {
-            ctx.fillStyle = "#d4a353";
+            ctx.fillStyle = "#c8a36b";
             ctx.fillRect(px + TILE_PX - 6, py, 3, TILE_PX);
           }
         } else {
@@ -537,7 +536,7 @@ function drawTopDownProp(
       ctx.moveTo(x0 + 9, cy);
       ctx.lineTo(x0 + TILE_PX - 9, cy);
       ctx.stroke();
-      ctx.fillStyle = "#d4a353";
+      ctx.fillStyle = "#c8a36b";
       ctx.beginPath();
       ctx.arc(cx + 12, cy - 6, 4, 0, Math.PI * 2);
       ctx.fill();
@@ -650,7 +649,7 @@ function drawTopDownProp(
       ctx.beginPath();
       ctx.arc(cx, cy, 18, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = prop.type === "brazier" ? "#c59648" : "#221b16";
+      ctx.strokeStyle = prop.type === "brazier" ? "#c8a36b" : "#221b16";
       ctx.lineWidth = 2.5;
       ctx.stroke();
 
@@ -689,7 +688,7 @@ function drawTopDownProp(
       ctx.fillRect(x0 + 10, y0 + 14, TILE_PX - 14, TILE_PX - 20);
       ctx.fillStyle = "#5a5763";
       ctx.fillRect(x0 + 7, y0 + 10, TILE_PX - 14, TILE_PX - 20);
-      ctx.strokeStyle = "#d4a353";
+      ctx.strokeStyle = "#c8a36b";
       ctx.lineWidth = 2;
       ctx.strokeRect(x0 + 10, y0 + 13, TILE_PX - 20, TILE_PX - 26);
       // Crimson cloth runner
@@ -1315,7 +1314,7 @@ export function TacticalBattlemap2D({
           { x: st.playerUnit.x ?? 0, y: st.playerUnit.y ?? 0 },
           ...st.hoveredPath.path,
         ];
-        const pathColor = st.hoveredPath.provokesAoO ? "#fb7185" : "#f4d48c";
+        const pathColor = st.hoveredPath.provokesAoO ? "#fb7185" : "#ead3a6";
         ctx.strokeStyle = pathColor;
         ctx.lineWidth = 4;
         ctx.lineCap = "round";
@@ -1396,7 +1395,7 @@ export function TacticalBattlemap2D({
         );
 
         ctx.save();
-        ctx.strokeStyle = "#f4d48c";
+        ctx.strokeStyle = "#ead3a6";
         ctx.lineWidth = 3;
         ctx.setLineDash([6, 6]);
         ctx.beginPath();
@@ -1414,7 +1413,7 @@ export function TacticalBattlemap2D({
         ctx.beginPath();
         ctx.roundRect(mx - w / 2, my - 12, w, 24, 7);
         ctx.fill();
-        ctx.strokeStyle = "#e6be72";
+        ctx.strokeStyle = "#e2c48f";
         ctx.lineWidth = 1.3;
         ctx.stroke();
         ctx.fillStyle = "#fef08a";
@@ -1503,7 +1502,7 @@ export function TacticalBattlemap2D({
         // Token base medallion fill
         const factionColors =
           unit.kind === "player"
-            ? { ring: "#e6be72", inner: "#272017", glow: "#f4d48c" }
+            ? { ring: "#e2c48f", inner: "#272017", glow: "#ead3a6" }
             : unit.kind === "companion"
               ? { ring: "#34d399", inner: "#122922", glow: "#6ee7b7" }
               : { ring: "#e11d48", inner: "#2b1018", glow: "#fb7185" };
@@ -1611,7 +1610,7 @@ export function TacticalBattlemap2D({
           ctx.beginPath();
           ctx.arc(cx + tokenR - 4, cy - tokenR + 4, 9, 0, Math.PI * 2);
           ctx.fill();
-          ctx.strokeStyle = "#c59648";
+          ctx.strokeStyle = "#c8a36b";
           ctx.lineWidth = 1.3;
           ctx.stroke();
           ctx.fillStyle = "#fef08a";
@@ -1938,110 +1937,66 @@ export function TacticalBattlemap2D({
         }`}
       />
 
-      {/* TOP-LEFT COMPACT TACTICAL TOOLBAR */}
-      <div className="pointer-events-auto absolute top-3 left-3 z-10 flex flex-wrap items-center gap-1.5">
-        <div className="liquid-glass flex items-center gap-1 rounded-xl border-amber-400/35 px-2.5 py-1.5 text-[11px] font-semibold text-[#f4d48c]">
-          <Sparkles className="h-3.5 w-3.5 text-[#e6be72]" />
-          <span>{battlemap.title || BIOME_LABELS[battlemap.biome]}</span>
-          <span className="ml-1 rounded bg-black/45 px-1.5 py-0.5 font-mono text-[10px] text-stone-300">
-            5 pies/cas.
-          </span>
+      {/* Board tools: one quiet segmented bar, labels in the tooltips */}
+      <div className="pointer-events-auto absolute left-3 top-3 z-10 flex items-center gap-2">
+        <div className="panel flex items-center rounded-[4px] p-0.5">
+          {[
+            { id: "tactical", icon: <Swords className="h-4 w-4" />, title: "Modo táctico: mover y atacar", on: effectiveMode === "tactical" && !activeSpell && !shoveMode, onClick: () => { onCancelTargeting(); setToolMode("tactical"); } },
+            { id: "ruler", icon: <Ruler className="h-4 w-4" />, title: "Regla de distancias y cobertura (o mantén Alt)", on: effectiveMode === "ruler", onClick: () => setToolMode((m) => (m === "ruler" ? "tactical" : "ruler")) },
+            { id: "editor", icon: <Pencil className="h-4 w-4" />, title: "Editar el mapa: pintar fuego u obstáculos, mover fichas", on: effectiveMode === "editor", onClick: () => { onCancelTargeting(); setToolMode((m) => (m === "editor" ? "tactical" : "editor")); } },
+            { id: "fog", icon: <Eye className="h-4 w-4" />, title: "Niebla de guerra por línea de visión", on: fogEnabled, onClick: () => setFogEnabled((v) => !v) },
+            { id: "studio", icon: <Layers className="h-4 w-4" />, title: "Escenario: bioma, mapa propio y retratos", on: false, onClick: () => setStudioOpen((v) => !v) },
+          ].map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={t.onClick}
+              title={t.title}
+              aria-label={t.title}
+              aria-pressed={t.on}
+              className={`grid h-8 w-8 place-items-center rounded-[3px] transition cursor-pointer ${
+                t.on ? "bg-[rgba(200,163,107,.14)] text-[var(--gold-2)] shadow-[inset_0_0_0_1px_var(--gold-dim)]" : "text-stone-400 hover:bg-white/[0.05] hover:text-stone-100"
+              }`}
+            >
+              {t.icon}
+            </button>
+          ))}
         </div>
-
-        <button
-          type="button"
-          onClick={() => {
-            onCancelTargeting();
-            setToolMode("tactical");
-          }}
-          className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition cursor-pointer ${
-            effectiveMode === "tactical" && !activeSpell && !shoveMode
-              ? "border-amber-400 bg-amber-500/25 text-amber-100"
-              : "border-white/15 bg-black/65 text-stone-300 hover:border-amber-400/50"
-          }`}
-        >
-          <Swords className="h-3.5 w-3.5" /> Táctico
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setToolMode((m) => (m === "ruler" ? "tactical" : "ruler"))}
-          title="Regla de distancias y cobertura (o mantén Alt)"
-          className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition cursor-pointer ${
-            effectiveMode === "ruler"
-              ? "border-amber-400 bg-amber-500/25 text-amber-100"
-              : "border-white/15 bg-black/65 text-stone-300 hover:border-amber-400/50"
-          }`}
-        >
-          <Ruler className="h-3.5 w-3.5" /> Regla
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            onCancelTargeting();
-            setToolMode((m) => (m === "editor" ? "tactical" : "editor"));
-          }}
-          title="Editar el mapa, pintar fuego/obstáculos o mover fichas libremente"
-          className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition cursor-pointer ${
-            effectiveMode === "editor"
-              ? "border-emerald-400 bg-emerald-500/25 text-emerald-100"
-              : "border-white/15 bg-black/65 text-stone-300 hover:border-amber-400/50"
-          }`}
-        >
-          <Pencil className="h-3.5 w-3.5" /> Editar Mesa
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setFogEnabled((v) => !v)}
-          title="Activar/desactivar Niebla de Guerra por Línea de Visión (sombras detrás de muros y columnas)"
-          className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition cursor-pointer ${
-            fogEnabled
-              ? "border-sky-400/60 bg-sky-500/20 text-sky-100"
-              : "border-white/15 bg-black/65 text-stone-400 hover:border-amber-400/50"
-          }`}
-        >
-          <Eye className="h-3.5 w-3.5" /> Niebla LoS
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setStudioOpen((v) => !v)}
-          title="Cambiar bioma, subir mapa 2D o retratos de fichas"
-          className="inline-flex items-center gap-1 rounded-xl border border-amber-400/35 bg-black/65 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/20 cursor-pointer"
-        >
-          <Layers className="h-3.5 w-3.5" /> Escenario / Retratos
-        </button>
+        <span className="hidden rounded-[3px] bg-black/55 px-2 py-1 text-[11px] text-stone-400 lg:inline">
+          {battlemap.title || BIOME_LABELS[battlemap.biome]} · 5 pies por casilla
+        </span>
       </div>
 
-      {/* TOP-RIGHT QUICK CONTROLS */}
-      <div className="pointer-events-auto absolute top-3 right-3 z-10 flex items-center gap-1.5">
-        <button
-          type="button"
-          onClick={fitCameraToBoard}
-          title="Centrar y ajustar cámara"
-          className="rounded-xl border border-white/15 bg-black/65 p-1.5 text-stone-300 hover:border-amber-400/50 hover:text-amber-100 cursor-pointer"
-        >
-          <Maximize2 className="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          disabled={disabled}
-          onClick={onSyncCombatants}
-          title="Sincronizar enemigos y aliados desde la narración actual"
-          className="inline-flex items-center gap-1 rounded-xl border border-amber-400/35 bg-black/65 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/20 disabled:opacity-40 cursor-pointer"
-        >
-          <RefreshCw className="h-3.5 w-3.5" /> Sincronizar
-        </button>
+      <div className="pointer-events-auto absolute right-3 top-3 z-10 flex items-center gap-1.5">
+        <div className="panel flex items-center rounded-[4px] p-0.5">
+          <button
+            type="button"
+            onClick={fitCameraToBoard}
+            title="Centrar la cámara"
+            aria-label="Centrar la cámara"
+            className="grid h-8 w-8 place-items-center rounded-[3px] text-stone-400 hover:bg-white/[0.05] hover:text-stone-100 cursor-pointer"
+          >
+            <Maximize2 className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={onSyncCombatants}
+            title="Sincronizar enemigos y aliados con la narración"
+            aria-label="Sincronizar enemigos y aliados con la narración"
+            className="grid h-8 w-8 place-items-center rounded-[3px] text-stone-400 hover:bg-white/[0.05] hover:text-stone-100 disabled:opacity-40 cursor-pointer"
+          >
+            <RefreshCw className="h-4 w-4" />
+          </button>
+        </div>
         <button
           type="button"
           disabled={disabled}
           onClick={onEndCombatManual}
-          title="Finalizar combate manualmente"
-          className="rounded-xl border border-rose-500/35 bg-black/65 px-2.5 py-1.5 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/20 disabled:opacity-40 cursor-pointer"
+          title="Terminar el combate a mano"
+          className="h-9 rounded-[4px] border border-[rgba(196,70,59,.35)] bg-[var(--ink-1)] px-3 text-[12px] text-[#e0aaa1] hover:border-[rgba(196,70,59,.6)] disabled:opacity-40 cursor-pointer"
         >
-          Fin Combate
+          Terminar combate
         </button>
       </div>
 
@@ -2090,7 +2045,7 @@ export function TacticalBattlemap2D({
       {effectiveMode === "editor" && (
         <div className="pointer-events-auto absolute top-14 left-3 z-20 max-w-md rounded-2xl border border-emerald-400/45 bg-black/85 p-3 text-xs backdrop-blur-xl shadow-2xl">
           <div className="mb-2 flex items-center justify-between text-[11px] font-bold text-emerald-200">
-            <span>🛠️ Editor de Mesa en Vivo</span>
+            <span>Editor de Mesa en Vivo</span>
             <button
               type="button"
               onClick={() => setToolMode("tactical")}
@@ -2241,7 +2196,7 @@ export function TacticalBattlemap2D({
       {studioOpen && (
         <div className="pointer-events-auto absolute top-14 right-3 z-20 max-h-[75%] w-80 overflow-y-auto rounded-2xl border border-amber-400/45 bg-[#120f17]/95 p-4 text-xs shadow-2xl backdrop-blur-xl">
           <div className="mb-3 flex items-center justify-between">
-            <div className="font-display text-sm font-bold text-[#f4d48c]">
+            <div className="font-display text-sm font-bold text-[#ead3a6]">
               Escenario 2D y Fichas
             </div>
             <button

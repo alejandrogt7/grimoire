@@ -88,13 +88,13 @@ export function CharacterModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="liquid-glass-strong flex max-h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl"
+        className="liquid-glass-strong flex max-h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-[5px] border-t-[var(--gold-dim)]"
       >
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-amber-400/20 px-6 py-4">
           <div>
             <div className="flex items-center gap-2.5">
-              <h2 className="font-display text-2xl font-bold text-[#f4d48c]">
+              <h2 className="font-display text-2xl font-bold text-[#ead3a6]">
                 {character.name}
               </h2>
               <span className="brass-pill rounded-full px-2.5 py-0.5 font-mono text-xs font-bold text-amber-200">
@@ -109,7 +109,7 @@ export function CharacterModal({
 
           <div className="flex flex-wrap items-center gap-2">
             <span className="brass-pill inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 font-mono text-xs font-bold text-amber-200">
-              <Coins className="h-4 w-4 text-[#e6be72]" /> {character.gold} po
+              <Coins className="h-4 w-4 text-[#e2c48f]" /> {character.gold} po
             </span>
             <button
               type="button"
@@ -156,14 +156,10 @@ export function CharacterModal({
                   )}
                 </span>
               </div>
-              <div className="h-2.5 overflow-hidden rounded-full bg-stone-900">
+              <div className="h-1.5 overflow-hidden rounded-[1px] bg-white/[0.06]">
                 <div
                   className={`h-full transition-all ${
-                    hpPct > 50
-                      ? "bg-gradient-to-r from-emerald-600 to-emerald-400"
-                      : hpPct > 25
-                        ? "bg-gradient-to-r from-amber-600 to-amber-400"
-                        : "bg-gradient-to-r from-rose-700 to-rose-500"
+                    "bg-gradient-to-r from-rose-700 to-rose-500"
                   }`}
                   style={{ width: `${hpPct}%` }}
                 />
@@ -175,7 +171,7 @@ export function CharacterModal({
                   className="rounded-xl border border-white/5 bg-white/[0.03] py-2"
                 >
                   <div className="text-[10px] uppercase text-stone-400">CA</div>
-                  <div className="font-mono text-base font-bold text-[#f4d48c]">
+                  <div className="font-mono text-base font-bold text-[#ead3a6]">
                     {character.ac}
                   </div>
                 </div>
@@ -223,7 +219,7 @@ export function CharacterModal({
                   <span>Dados de Golpe: {character.hitDiceCurrent}/{character.hitDiceMax} d{character.hitDieType}</span>
                 </div>
                 <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-stone-900">
-                  <div className="h-full bg-[#d4a353]" style={{ width: `${xpPct}%` }} />
+                  <div className="h-full bg-[#c8a36b]" style={{ width: `${xpPct}%` }} />
                 </div>
               </div>
 
@@ -245,7 +241,7 @@ export function CharacterModal({
             {/* 6 Ability Cards (Separate interactive Prueba & Salvación buttons!) */}
             <div>
               <div className="mb-1.5 flex items-center justify-between text-[10px] text-stone-400">
-                <span className="font-semibold uppercase tracking-wider text-[#e6be72]">
+                <span className="font-semibold uppercase tracking-wider text-[#e2c48f]">
                   Atributos y Tiradas de Salvación
                 </span>
                 <span>Clic arriba: Prueba · Clic abajo: Salvación</span>
@@ -278,7 +274,7 @@ export function CharacterModal({
                         <div className="text-[10px] font-bold text-stone-400">
                           {ABILITY_LABELS[k].short}
                         </div>
-                        <div className="font-mono text-base font-bold text-[#f4d48c]">
+                        <div className="font-mono text-base font-bold text-[#ead3a6]">
                           {formatMod(mod)}
                         </div>
                         <div className="text-[10px] text-stone-500">{score}</div>
@@ -311,7 +307,7 @@ export function CharacterModal({
 
             {/* 18 Skills Grid with Explanatory Tooltips */}
             <div>
-              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wider text-[#e6be72]">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wider text-[#e2c48f]">
                 <span className="flex items-center gap-1.5">
                   <Dices className="h-3.5 w-3.5" /> Habilidades (clic para lanzar d20)
                 </span>
@@ -320,7 +316,7 @@ export function CharacterModal({
                     <span className="inline-block h-2 w-2 rounded-full bg-emerald-400" /> Competente
                   </span>
                   <span className="flex items-center gap-1">
-                    <span className="inline-block h-2 w-2 rounded-full bg-[#e6be72]" /> Pericia (x2)
+                    <span className="inline-block h-2 w-2 rounded-full bg-[#e2c48f]" /> Pericia (x2)
                   </span>
                 </span>
               </div>
@@ -349,7 +345,7 @@ export function CharacterModal({
                         <span
                           className={`inline-block h-2 w-2 shrink-0 rounded-full ${
                             isExp
-                              ? "bg-[#e6be72]"
+                              ? "bg-[#e2c48f]"
                               : isProf
                                 ? "bg-emerald-400"
                                 : "border border-stone-600"
@@ -363,7 +359,7 @@ export function CharacterModal({
                       <span
                         className={`font-mono font-semibold ${
                           isExp
-                            ? "text-[#f4d48c]"
+                            ? "text-[#ead3a6]"
                             : isProf
                               ? "text-emerald-300"
                               : "text-stone-400"
@@ -382,7 +378,7 @@ export function CharacterModal({
           <div className="p-6 space-y-5">
             {/* Inventory & Equipment */}
             <div>
-              <div className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#e6be72]">
+              <div className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#e2c48f]">
                 <Backpack className="h-4 w-4" /> Equipamiento y Mochila ({character.inventory.length})
               </div>
               <div className="space-y-2">
@@ -399,10 +395,10 @@ export function CharacterModal({
                       <div>
                         <div className="flex items-center gap-1.5 text-xs font-bold text-amber-50">
                           {item.type === "weapon" && (
-                            <Swords className="h-3.5 w-3.5 text-[#e6be72]" />
+                            <Swords className="h-3.5 w-3.5 text-[#e2c48f]" />
                           )}
                           {item.type === "armor" && (
-                            <Shield className="h-3.5 w-3.5 text-[#e6be72]" />
+                            <Shield className="h-3.5 w-3.5 text-[#e2c48f]" />
                           )}
                           {item.name}
                           {item.quantity > 1 && (
@@ -582,7 +578,7 @@ export function CharacterModal({
                     key={`${f.name}-${idx}`}
                     className="rounded-xl border border-white/5 bg-black/25 px-3 py-2"
                   >
-                    <div className="text-xs font-semibold text-[#e6be72]">{f.name}</div>
+                    <div className="text-xs font-semibold text-[#e2c48f]">{f.name}</div>
                     <p className="text-[11px] text-stone-400">{f.description}</p>
                   </div>
                 ))}

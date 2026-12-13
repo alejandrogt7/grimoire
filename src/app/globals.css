@@ -1,18 +1,223 @@
 @import "tailwindcss";
 
+/*
+ * Grimoire's look: a modern RPG interface. Solid dark panels with a hairline and a faint top light,
+ * bronze only for what is active or important, red for life, teal for magic, green for allies.
+ * Narration in Spectral, names in EB Garamond, interface in Inter.
+ */
+@theme {
+  --font-sans: var(--font-inter), "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-serif: var(--font-garamond), "EB Garamond", Georgia, serif;
+
+  /* Bronze: the one accent (Tailwind's amber, re-tuned so every existing use follows) */
+  --color-amber-50: #f8f1e4;
+  --color-amber-100: #f0e3c8;
+  --color-amber-200: #e2c48f;
+  --color-amber-300: #d6b47e;
+  --color-amber-400: #c8a36b;
+  --color-amber-500: #a98552;
+  --color-amber-600: #8a6b40;
+  --color-amber-700: #6f5a3b;
+  --color-amber-800: #4d3f2b;
+  --color-amber-900: #2e261b;
+  --color-amber-950: #1c1710;
+
+  /* Ink and bone: warm text over cool, near-black surfaces */
+  --color-stone-50: #f4f0e8;
+  --color-stone-100: #ebe5d8;
+  --color-stone-200: #d9d2c4;
+  --color-stone-300: #bdb5a6;
+  --color-stone-400: #a59d8e;
+  --color-stone-500: #827a6c;
+  --color-stone-600: #6e685d;
+  --color-stone-700: #353a41;
+  --color-stone-800: #23272c;
+  --color-stone-900: #16191d;
+  --color-stone-950: #0d0f12;
+
+
+  /* Status colours, muted to sit in the same world: blood, life, arcane, the violet of reactions, ember */
+  --color-rose-50: #fbeeec;
+  --color-rose-100: #f4d6d2;
+  --color-rose-200: #e6b0a8;
+  --color-rose-300: #d98a80;
+  --color-rose-400: #cf6a5f;
+  --color-rose-500: #c4463b;
+  --color-rose-600: #a5372e;
+  --color-rose-700: #842c25;
+  --color-rose-800: #5e211c;
+  --color-rose-900: #3d1714;
+  --color-rose-950: #241010;
+  --color-red-50: #fbeeec;
+  --color-red-100: #f4d6d2;
+  --color-red-200: #e6b0a8;
+  --color-red-300: #d98a80;
+  --color-red-400: #cf6a5f;
+  --color-red-500: #c4463b;
+  --color-red-600: #a5372e;
+  --color-red-700: #842c25;
+  --color-red-800: #5e211c;
+  --color-red-900: #3d1714;
+  --color-red-950: #241010;
+  --color-emerald-50: #eef5ea;
+  --color-emerald-100: #d9e8d0;
+  --color-emerald-200: #bcd6ad;
+  --color-emerald-300: #a2c58f;
+  --color-emerald-400: #86b06f;
+  --color-emerald-500: #6c9656;
+  --color-emerald-600: #557943;
+  --color-emerald-700: #425f35;
+  --color-emerald-800: #2f4427;
+  --color-emerald-900: #1f2d1a;
+  --color-emerald-950: #121a0f;
+  --color-green-50: #eef5ea;
+  --color-green-100: #d9e8d0;
+  --color-green-200: #bcd6ad;
+  --color-green-300: #a2c58f;
+  --color-green-400: #86b06f;
+  --color-green-500: #6c9656;
+  --color-green-600: #557943;
+  --color-green-700: #425f35;
+  --color-green-800: #2f4427;
+  --color-green-900: #1f2d1a;
+  --color-green-950: #121a0f;
+  --color-purple-50: #f2eff9;
+  --color-purple-100: #e2dcf2;
+  --color-purple-200: #cbc0e6;
+  --color-purple-300: #b3a3da;
+  --color-purple-400: #9c84cf;
+  --color-purple-500: #8169b8;
+  --color-purple-600: #67529a;
+  --color-purple-700: #4f3f77;
+  --color-purple-800: #382d54;
+  --color-purple-900: #241d37;
+  --color-purple-950: #161122;
+  --color-fuchsia-50: #f2eff9;
+  --color-fuchsia-100: #e2dcf2;
+  --color-fuchsia-200: #cbc0e6;
+  --color-fuchsia-300: #b3a3da;
+  --color-fuchsia-400: #9c84cf;
+  --color-fuchsia-500: #8169b8;
+  --color-fuchsia-600: #67529a;
+  --color-fuchsia-700: #4f3f77;
+  --color-fuchsia-800: #382d54;
+  --color-fuchsia-900: #241d37;
+  --color-fuchsia-950: #161122;
+  --color-violet-50: #f2eff9;
+  --color-violet-100: #e2dcf2;
+  --color-violet-200: #cbc0e6;
+  --color-violet-300: #b3a3da;
+  --color-violet-400: #9c84cf;
+  --color-violet-500: #8169b8;
+  --color-violet-600: #67529a;
+  --color-violet-700: #4f3f77;
+  --color-violet-800: #382d54;
+  --color-violet-900: #241d37;
+  --color-violet-950: #161122;
+  --color-indigo-50: #f2eff9;
+  --color-indigo-100: #e2dcf2;
+  --color-indigo-200: #cbc0e6;
+  --color-indigo-300: #b3a3da;
+  --color-indigo-400: #9c84cf;
+  --color-indigo-500: #8169b8;
+  --color-indigo-600: #67529a;
+  --color-indigo-700: #4f3f77;
+  --color-indigo-800: #382d54;
+  --color-indigo-900: #241d37;
+  --color-indigo-950: #161122;
+  --color-sky-50: #edf6f9;
+  --color-sky-100: #d4eaf0;
+  --color-sky-200: #b2d8e3;
+  --color-sky-300: #95c8d6;
+  --color-sky-400: #79b8c9;
+  --color-sky-500: #5c9cae;
+  --color-sky-600: #477d8d;
+  --color-sky-700: #37616e;
+  --color-sky-800: #28464f;
+  --color-sky-900: #1b2f35;
+  --color-sky-950: #101c20;
+  --color-cyan-50: #edf6f9;
+  --color-cyan-100: #d4eaf0;
+  --color-cyan-200: #b2d8e3;
+  --color-cyan-300: #95c8d6;
+  --color-cyan-400: #79b8c9;
+  --color-cyan-500: #5c9cae;
+  --color-cyan-600: #477d8d;
+  --color-cyan-700: #37616e;
+  --color-cyan-800: #28464f;
+  --color-cyan-900: #1b2f35;
+  --color-cyan-950: #101c20;
+  --color-teal-50: #edf6f9;
+  --color-teal-100: #d4eaf0;
+  --color-teal-200: #b2d8e3;
+  --color-teal-300: #95c8d6;
+  --color-teal-400: #79b8c9;
+  --color-teal-500: #5c9cae;
+  --color-teal-600: #477d8d;
+  --color-teal-700: #37616e;
+  --color-teal-800: #28464f;
+  --color-teal-900: #1b2f35;
+  --color-teal-950: #101c20;
+  --color-orange-50: #faf0e6;
+  --color-orange-100: #f4dfc6;
+  --color-orange-200: #ebc79d;
+  --color-orange-300: #e0ad72;
+  --color-orange-400: #d39448;
+  --color-orange-500: #b97a33;
+  --color-orange-600: #965f26;
+  --color-orange-700: #73481d;
+  --color-orange-800: #503315;
+  --color-orange-900: #33210e;
+  --color-orange-950: #1f1409;
+
+  /* Corners: crisp, never pill-soft (rounded-full stays round) */
+  --radius-sm: 2px;
+  --radius-md: 3px;
+  --radius-lg: 4px;
+  --radius-xl: 4px;
+  --radius-2xl: 5px;
+  --radius-3xl: 6px;
+
+  /* Glass blur is gone from panels; overlays keep a whisper of it */
+  --blur-sm: 2px;
+  --blur-md: 3px;
+  --blur-lg: 4px;
+  --blur-xl: 4px;
+  --blur-2xl: 5px;
+  --blur-3xl: 6px;
+}
+
 :root {
-  --bg-obsidian: #07070b;
-  --bg-deep: #0c0b11;
-  --brass-dark: #8c652d;
-  --brass: #c59648;
-  --brass-bright: #e6be72;
-  --gold-glow: #f7dfa6;
-  --glass-bg: rgba(18, 16, 24, 0.58);
-  --glass-bg-strong: rgba(15, 13, 21, 0.78);
-  --glass-border: rgba(214, 169, 92, 0.22);
-  --glass-border-bright: rgba(236, 198, 125, 0.48);
-  --parchment: #f1e9d8;
-  --muted: #9e9484;
+  --ink-0: #0a0b0d;
+  --ink-1: #111316;
+  --ink-2: #171a1e;
+  --ink-3: #1e2227;
+  --line: rgba(255, 236, 204, 0.07);
+  --line-2: rgba(255, 236, 204, 0.13);
+  --line-3: rgba(255, 236, 204, 0.22);
+  --text: #ebe5d8;
+  --text-2: #a59d8e;
+  --text-3: #6e685d;
+  --gold: #c8a36b;
+  --gold-2: #e2c48f;
+  --gold-dim: #6f5a3b;
+  --blood: #c4463b;
+  --arcane: #79b8c9;
+  --life: #86b06f;
+
+  /* Old names, kept so nothing breaks */
+  --bg-obsidian: var(--ink-0);
+  --bg-deep: var(--ink-1);
+  --brass-dark: var(--gold-dim);
+  --brass: var(--gold);
+  --brass-bright: var(--gold-2);
+  --gold-glow: var(--gold-2);
+  --glass-bg: var(--ink-1);
+  --glass-bg-strong: var(--ink-2);
+  --glass-border: var(--line-2);
+  --glass-border-bright: var(--line-3);
+  --parchment: var(--text);
+  --muted: var(--text-2);
 }
 
 * {
@@ -21,120 +226,173 @@
 
 html,
 body {
-  background-color: var(--bg-obsidian);
+  background-color: var(--ink-0);
   background-image:
-    radial-gradient(ellipse 75% 45% at 50% -12%, rgba(204, 152, 68, 0.14), transparent 65%),
-    radial-gradient(ellipse 55% 40% at 15% 85%, rgba(164, 114, 44, 0.08), transparent 65%),
-    radial-gradient(ellipse 50% 40% at 88% 82%, rgba(120, 74, 34, 0.07), transparent 65%);
+    radial-gradient(900px 520px at 50% 112%, rgba(200, 140, 70, 0.08), transparent 70%),
+    radial-gradient(800px 560px at 50% 20%, rgba(60, 80, 95, 0.08), transparent 70%);
   background-attachment: fixed;
-  color: var(--parchment);
-  font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-feature-settings: "cv11" 1;
   min-height: 100vh;
 }
 
+/* A faint grain, so the dark reads as material and not as an empty screen */
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  opacity: 0.045;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 .9 0 0 0 0 .8 0 0 0 1 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+.tabular,
+.font-mono {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Names and titles */
 .font-display {
-  font-family: "Cinzel", "Palatino Linotype", "Book Antiqua", Georgia, serif;
-  letter-spacing: 0.05em;
+  font-family: var(--font-serif);
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+/* Small capital labels read as interface, not as engraved titles */
+.font-display.uppercase {
+  font-family: var(--font-sans);
+  font-weight: 500;
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
 }
 
+/* Narration */
 .font-prose {
-  font-family: "Georgia", "Palatino Linotype", "Book Antiqua", serif;
+  font-family: var(--font-spectral), "Spectral", Georgia, serif;
+  font-weight: 300;
 }
 
-/* Liquid Glass — Brass & Gold Surfaces */
-.liquid-glass {
-  background: linear-gradient(
-    145deg,
-    rgba(28, 24, 34, 0.62) 0%,
-    rgba(13, 12, 18, 0.72) 100%
-  );
-  backdrop-filter: blur(22px) saturate(145%);
-  -webkit-backdrop-filter: blur(22px) saturate(145%);
-  border: 1px solid var(--glass-border);
+.label {
+  font: 500 10.5px/1 var(--font-sans);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+/* ─── Surfaces ───────────────────────────────────────────────────────────── */
+/* Panels are solid: a hairline, a faint top light and a long soft shadow. (Old class names kept.) */
+.liquid-glass,
+.gilded-panel,
+.panel {
+  position: relative;
+  background: linear-gradient(180deg, var(--ink-2), var(--ink-1));
+  border: 1px solid var(--line);
   box-shadow:
-    inset 0 1px 0 rgba(247, 223, 166, 0.16),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.45),
-    0 18px 46px rgba(0, 0, 0, 0.55);
+    inset 0 1px 0 rgba(255, 240, 220, 0.035),
+    0 24px 48px -24px rgba(0, 0, 0, 0.9);
 }
 
 .liquid-glass-strong {
-  background: linear-gradient(
-    155deg,
-    rgba(30, 25, 36, 0.84) 0%,
-    rgba(12, 11, 17, 0.92) 100%
-  );
-  backdrop-filter: blur(28px) saturate(160%);
-  -webkit-backdrop-filter: blur(28px) saturate(160%);
-  border: 1px solid rgba(214, 169, 92, 0.34);
+  position: relative;
+  background: linear-gradient(180deg, #1b1e23, var(--ink-1));
+  border: 1px solid var(--line-2);
   box-shadow:
-    inset 0 1px 0 rgba(247, 223, 166, 0.24),
-    inset 0 0 24px rgba(197, 150, 72, 0.05),
-    0 24px 64px rgba(0, 0, 0, 0.75);
+    inset 0 1px 0 rgba(255, 240, 220, 0.05),
+    0 30px 60px -24px rgba(0, 0, 0, 0.95);
 }
 
-.gilded-panel {
-  background: linear-gradient(
-    150deg,
-    rgba(27, 23, 33, 0.74) 0%,
-    rgba(13, 11, 17, 0.86) 100%
-  );
-  backdrop-filter: blur(20px) saturate(140%);
-  -webkit-backdrop-filter: blur(20px) saturate(140%);
-  border: 1px solid var(--glass-border);
-  box-shadow:
-    inset 0 1px 0 rgba(247, 223, 166, 0.16),
-    0 16px 42px rgba(0, 0, 0, 0.58);
+/* The one ornament: a bronze line across the top edge with a small diamond in the middle */
+.panel-orn::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -4px;
+  width: 7px;
+  height: 7px;
+  transform: translateX(-50%) rotate(45deg);
+  background: var(--ink-1);
+  border: 1px solid var(--gold-dim);
+  z-index: 1;
+}
+.panel-orn::after {
+  content: "";
+  position: absolute;
+  left: 18px;
+  right: 18px;
+  top: -1px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--gold-dim) 30%, var(--gold-dim) 70%, transparent);
 }
 
+/* Primary action: dark bronze with a lit edge, not a shiny gold bar */
 .brass-button {
-  background: linear-gradient(135deg, #d7ab5a 0%, #b38136 52%, #e6c278 100%);
-  color: #120e07;
-  border: 1px solid rgba(247, 223, 166, 0.55);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 248, 220, 0.55),
-    0 6px 20px rgba(197, 150, 72, 0.28);
-  transition: all 0.18s ease;
+  background: linear-gradient(180deg, #2c2519, #1b160f);
+  color: var(--gold-2);
+  border: 1px solid var(--gold-dim);
+  box-shadow: inset 0 1px 0 rgba(255, 230, 180, 0.08);
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
 }
-
 .brass-button:hover:not(:disabled) {
-  filter: brightness(1.08);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 248, 220, 0.7),
-    0 8px 26px rgba(214, 169, 92, 0.42);
+  border-color: var(--gold);
+  color: #f1dcb3;
+  background: linear-gradient(180deg, #342b1d, #1f1911);
 }
 
+/* Secondary chip / button */
 .brass-pill {
-  background: linear-gradient(
-    180deg,
-    rgba(214, 169, 92, 0.14) 0%,
-    rgba(140, 101, 45, 0.08) 100%
-  );
-  backdrop-filter: blur(12px);
-  border: 1px solid rgba(214, 169, 92, 0.28);
-  box-shadow: inset 0 1px 0 rgba(247, 223, 166, 0.14);
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--line-2);
+  box-shadow: none;
 }
 
 .gilded-border {
-  border: 1px solid var(--glass-border-bright);
+  border: 1px solid var(--gold-dim);
 }
 
-/* Custom brass scrollbars */
+/* Hotbar slot: a square with a little depth */
+.slot {
+  position: relative;
+  background: linear-gradient(180deg, #22262b, #15181b);
+  border: 1px solid #2b3036;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    inset 0 -8px 16px rgba(0, 0, 0, 0.35);
+}
+.slot-on {
+  border-color: var(--gold);
+  box-shadow:
+    inset 0 0 0 1px rgba(226, 196, 143, 0.35),
+    0 0 0 1px rgba(0, 0, 0, 0.6),
+    0 0 18px -4px rgba(200, 163, 107, 0.45);
+}
+
+/* Inputs share one quiet field style */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+textarea,
+select {
+  font-family: inherit;
+}
+
+::selection {
+  background: rgba(200, 163, 107, 0.3);
+  color: #f4ebd9;
+}
+
+/* Scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
-
 ::-webkit-scrollbar-track {
-  background: rgba(10, 9, 14, 0.45);
+  background: transparent;
 }
-
 ::-webkit-scrollbar-thumb {
-  background: rgba(197, 150, 72, 0.3);
-  border-radius: 999px;
+  background: rgba(255, 236, 204, 0.12);
+  border-radius: 3px;
 }
-
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(230, 190, 114, 0.55);
+  background: rgba(255, 236, 204, 0.22);
 }
 
 @keyframes dicePulse {
@@ -234,11 +492,13 @@ body {
 }
 
 /* Side chronicle next to the combat board: same content, tighter rhythm */
-.chronicle-compact article {
-  padding: 0.95rem 1.1rem;
-  border-radius: 1.25rem;
-}
 .chronicle-compact article .font-prose {
   font-size: 14.5px;
   line-height: 1.7;
+}
+
+/* The chronicle fades out under the top bar instead of being cut */
+.chronicle-fade {
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 72px);
+  mask-image: linear-gradient(180deg, transparent 0, #000 72px);
 }

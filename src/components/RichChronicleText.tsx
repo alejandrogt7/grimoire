@@ -1,5 +1,6 @@
 "use client";
 
+import { stripEmoji } from "./GamePanels";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { getSettlementModifiers } from "@/lib/simulation";
@@ -334,7 +335,7 @@ export function RichChronicleText({
       )
     );
 
-  const paragraphs = text.split(/\n\n+/);
+  const paragraphs = stripEmoji(text).split(/\n\n+/);
   return (
     <>
       {paragraphs.map((p, pIdx) => {

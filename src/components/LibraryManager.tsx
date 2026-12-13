@@ -88,7 +88,7 @@ export function LibraryManager() {
           value={kind}
           onChange={(e) => setKind(e.target.value === "lore" ? "lore" : "rules")}
           aria-label="Tipo de libro"
-          className="rounded-lg border border-stone-700 bg-[#0b0a0f] px-2.5 py-1.5 text-xs text-stone-200"
+          className="rounded-lg border border-stone-700 bg-[#0d0f12] px-2.5 py-1.5 text-xs text-stone-200"
         >
           <option value="rules">Reglas (para el Árbitro)</option>
           <option value="lore">Historia / lore (para el Narrador)</option>
@@ -98,7 +98,7 @@ export function LibraryManager() {
           onChange={(e) => setTitle(e.target.value)}
           placeholder="Título (opcional)"
           aria-label="Título del libro"
-          className="min-w-[10rem] flex-1 rounded-lg border border-stone-700 bg-[#0b0a0f] px-2.5 py-1.5 text-xs text-stone-200"
+          className="min-w-[10rem] flex-1 rounded-lg border border-stone-700 bg-[#0d0f12] px-2.5 py-1.5 text-xs text-stone-200"
         />
         <input
           ref={fileRef}
@@ -158,7 +158,7 @@ export function LibraryManager() {
               onKeyDown={(e) => e.key === "Enter" && void search()}
               placeholder="Prueba qué leería la IA: «presa», «Aguas Profundas»…"
               aria-label="Buscar en la biblioteca"
-              className="flex-1 rounded-lg border border-stone-700 bg-[#0b0a0f] px-2.5 py-1.5 text-xs text-stone-200"
+              className="flex-1 rounded-lg border border-stone-700 bg-[#0d0f12] px-2.5 py-1.5 text-xs text-stone-200"
             />
             <button
               type="button"
@@ -173,7 +173,7 @@ export function LibraryManager() {
               {hits.length === 0 && <li className="text-xs italic text-stone-500">Nada coincide.</li>}
               {hits.map((h, i) => (
                 <li key={i} className="rounded-lg border border-white/10 bg-black/30 p-2 text-[11px]">
-                  <p className="font-semibold text-amber-200">📖 {h.cite}</p>
+                  <p className="font-semibold text-amber-200">{h.cite}</p>
                   <p className="mt-0.5 text-stone-400">{h.excerpt}…</p>
                 </li>
               ))}

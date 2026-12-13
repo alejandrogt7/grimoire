@@ -324,7 +324,7 @@ export function SettingsModal({ open, onClose, onSaved }: SettingsModalProps) {
               onChange={(e) =>
                 updateRole(role, { provider: e.target.value as AIProviderType })
               }
-              className="w-full rounded-lg border border-stone-700 bg-[#0d0b12] px-3 py-2 text-sm text-stone-100 focus:border-amber-400 focus:outline-none"
+              className="w-full rounded-lg border border-stone-700 bg-[#0f1114] px-3 py-2 text-sm text-stone-100 focus:border-amber-400 focus:outline-none"
             >
               {(Object.keys(PROVIDER_LABELS) as AIProviderType[]).map((k) => (
                 <option key={k} value={k}>
@@ -353,7 +353,7 @@ export function SettingsModal({ open, onClose, onSaved }: SettingsModalProps) {
               <select
                 value={cfg.model}
                 onChange={(e) => updateRole(role, { model: e.target.value })}
-                className="w-full rounded-lg border border-stone-700 bg-[#0d0b12] px-3 py-2 text-sm text-stone-100 focus:border-amber-400 focus:outline-none"
+                className="w-full rounded-lg border border-stone-700 bg-[#0f1114] px-3 py-2 text-sm text-stone-100 focus:border-amber-400 focus:outline-none"
               >
                 {options.map((m) => (
                   <option key={m} value={m}>
@@ -367,7 +367,7 @@ export function SettingsModal({ open, onClose, onSaved }: SettingsModalProps) {
                 value={cfg.model}
                 onChange={(e) => updateRole(role, { model: e.target.value })}
                 placeholder="Ej: mistral-small-24b o gemini-2.5-flash"
-                className="w-full rounded-lg border border-stone-700 bg-[#0d0b12] px-3 py-2 text-sm text-stone-100 focus:border-amber-400 focus:outline-none"
+                className="w-full rounded-lg border border-stone-700 bg-[#0f1114] px-3 py-2 text-sm text-stone-100 focus:border-amber-400 focus:outline-none"
               />
             )}
           </div>
@@ -384,7 +384,7 @@ export function SettingsModal({ open, onClose, onSaved }: SettingsModalProps) {
               type="text"
               value={cfg.baseUrl}
               onChange={(e) => updateRole(role, { baseUrl: e.target.value })}
-              className="w-full rounded-lg border border-stone-700 bg-[#0d0b12] px-3 py-1.5 font-mono text-xs text-stone-200 focus:border-amber-400 focus:outline-none"
+              className="w-full rounded-lg border border-stone-700 bg-[#0f1114] px-3 py-1.5 font-mono text-xs text-stone-200 focus:border-amber-400 focus:outline-none"
             />
           </div>
           <div>
@@ -410,7 +410,7 @@ export function SettingsModal({ open, onClose, onSaved }: SettingsModalProps) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <div className="gilded-panel max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl p-6">
+      <div className="liquid-glass-strong max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-[5px] border-t-[var(--gold-dim)] p-6">
         <div className="mb-5 flex items-center justify-between border-b border-amber-500/20 pb-4">
           <div className="flex items-center gap-2.5">
             <Cpu className="h-5 w-5 text-amber-400" />
@@ -526,7 +526,7 @@ export function SettingsModal({ open, onClose, onSaved }: SettingsModalProps) {
                       setSettings({ ...settings, geminiApiKey: e.target.value })
                     }
                     placeholder="AIza..."
-                    className="w-full rounded-lg border border-stone-700 bg-[#0b0a0f] px-3 py-2 font-mono text-xs text-stone-100 focus:border-amber-400 focus:outline-none"
+                    className="w-full rounded-lg border border-stone-700 bg-[#0d0f12] px-3 py-2 font-mono text-xs text-stone-100 focus:border-amber-400 focus:outline-none"
                   />
                 </div>
                 <div>
@@ -540,7 +540,7 @@ export function SettingsModal({ open, onClose, onSaved }: SettingsModalProps) {
                       setSettings({ ...settings, openrouterApiKey: e.target.value })
                     }
                     placeholder="sk-or-v1-..."
-                    className="w-full rounded-lg border border-stone-700 bg-[#0b0a0f] px-3 py-2 font-mono text-xs text-stone-100 focus:border-amber-400 focus:outline-none"
+                    className="w-full rounded-lg border border-stone-700 bg-[#0d0f12] px-3 py-2 font-mono text-xs text-stone-100 focus:border-amber-400 focus:outline-none"
                   />
                 </div>
               </div>
@@ -559,7 +559,7 @@ export function SettingsModal({ open, onClose, onSaved }: SettingsModalProps) {
                         geminiSafetyLevel: e.target.value as AppSettings["geminiSafetyLevel"],
                       })
                     }
-                    className="w-full rounded-lg border border-stone-700 bg-[#0b0a0f] px-3 py-2 text-xs text-stone-200"
+                    className="w-full rounded-lg border border-stone-700 bg-[#0d0f12] px-3 py-2 text-xs text-stone-200"
                   >
                     <option value="BLOCK_NONE">Mínimo (BLOCK_NONE)</option>
                     <option value="BLOCK_ONLY_HIGH">Solo alto</option>
@@ -580,7 +580,7 @@ export function SettingsModal({ open, onClose, onSaved }: SettingsModalProps) {
                         narratorStyle: e.target.value as AppSettings["narratorStyle"],
                       })
                     }
-                    className="w-full rounded-lg border border-stone-700 bg-[#0b0a0f] px-3 py-2 text-xs text-stone-200"
+                    className="w-full rounded-lg border border-stone-700 bg-[#0d0f12] px-3 py-2 text-xs text-stone-200"
                   >
                     <option value="concise">Ágil (1–2 párrafos)</option>
                     <option value="balanced">Equilibrado (2–3 párrafos)</option>
@@ -600,7 +600,7 @@ export function SettingsModal({ open, onClose, onSaved }: SettingsModalProps) {
                         uiLanguage: e.target.value as "es" | "en",
                       })
                     }
-                    className="w-full rounded-lg border border-stone-700 bg-[#0b0a0f] px-3 py-2 text-xs text-stone-200"
+                    className="w-full rounded-lg border border-stone-700 bg-[#0d0f12] px-3 py-2 text-xs text-stone-200"
                   >
                     <option value="es">Español (ES)</option>
                     <option value="en">English (EN)</option>
@@ -636,7 +636,7 @@ export function SettingsModal({ open, onClose, onSaved }: SettingsModalProps) {
                 type="button"
                 onClick={handleSave}
                 disabled={saving}
-                className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-amber-600 to-amber-500 px-5 py-2 text-sm font-semibold text-stone-950 shadow-lg hover:from-amber-500 hover:to-amber-400 disabled:opacity-50 cursor-pointer"
+                className="inline-flex items-center gap-2 rounded-lg brass-button px-5 py-2 text-sm font-semibold disabled:opacity-50 cursor-pointer"
               >
                 {saving && <Loader2 className="h-4 w-4 animate-spin" />}
                 Guardar ajustes

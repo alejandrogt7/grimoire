@@ -370,7 +370,7 @@ export function CombatSidebarPanel({
               className={`inline-flex items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium cursor-pointer ${
                 playerUnit?.dodging
                   ? "border-sky-400 bg-sky-500/25 text-sky-100"
-                  : "border-stone-700 bg-[#15121e] text-stone-200 hover:border-sky-400/50"
+                  : "border-stone-700 bg-[#16191d] text-stone-200 hover:border-sky-400/50"
               }`}
             >
               <Shield className="h-3 w-3 text-sky-300" /> Esquivar
@@ -383,7 +383,7 @@ export function CombatSidebarPanel({
               className={`inline-flex items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium cursor-pointer ${
                 playerUnit?.disengaged
                   ? "border-emerald-400 bg-emerald-500/25 text-emerald-100"
-                  : "border-stone-700 bg-[#15121e] text-stone-200 hover:border-emerald-400/50"
+                  : "border-stone-700 bg-[#16191d] text-stone-200 hover:border-emerald-400/50"
               }`}
             >
               <Wind className="h-3 w-3 text-emerald-300" /> Destrabarse
@@ -396,7 +396,7 @@ export function CombatSidebarPanel({
               className={`inline-flex items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium cursor-pointer ${
                 playerUnit?.hidden
                   ? "border-purple-400 bg-purple-500/25 text-purple-100"
-                  : "border-stone-700 bg-[#15121e] text-stone-200 hover:border-purple-400/50"
+                  : "border-stone-700 bg-[#16191d] text-stone-200 hover:border-purple-400/50"
               }`}
             >
               <EyeOff className="h-3 w-3 text-purple-300" /> Ocultarse
@@ -409,7 +409,7 @@ export function CombatSidebarPanel({
               className={`inline-flex items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium cursor-pointer ${
                 playerUnit?.cover
                   ? "border-amber-400 bg-amber-500/25 text-amber-100"
-                  : "border-stone-700 bg-[#15121e] text-stone-200 hover:border-amber-400/50"
+                  : "border-stone-700 bg-[#16191d] text-stone-200 hover:border-amber-400/50"
               }`}
             >
               <Shield className="h-3 w-3 text-amber-300" /> Cobertura

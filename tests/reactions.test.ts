@@ -173,3 +173,67 @@ test("odds shown to the player follow 5e: natural 20 and 1, advantage", () => {
   assert.ok(Math.abs(hitChance(5, 15, "advantage") - 0.7975) < 1e-9);
   assert.equal(saveSuccessChance(2, 17), 0.3);
 });
+
+test("conditions: prone is easy up close and hard at range; restrained enemies stay put", async () => {
+  const { targetConditionMode, combineAdvantage, adjustDamageForTarget } = await import("../src/lib/combatExtras");
+  const prone = unit({ conditions: ["prone"] });
+  assert.deepEqual(targetConditionMode(prone, 5), { advantage: true, disadvantage: false });
+  assert.deepEqual(targetConditionMode(prone, 30), { advantage: false, disadvantage: true });
+  assert.equal(combineAdvantage(true, true), "normal");
+
+  const webbed = unit({ id: "g", name: "Goblin", conditions: ["restrained"], zone: "far" });
+  webbed.statBlock = buildEnemyStatBlock(webbed);
+  const combat = fight([webbed, unit({ id: "p1", name: "Elara Vex", kind: "player", maxHp: 56, currentHp: 56, zone: "near" })]);
+  const res = advanceInitiativeToPlayerTurn({ combat, character: elara(), fromEndPlayerTurn: false });
+  assert.equal(res.combat.combatants[0].zone, "far", "a restrained goblin does not walk");
+  assert.ok(res.turnEvents.some((e) => /forcejea|se libera/.test(e)), res.turnEvents.join("\n"));
+
+  const skeleton = unit({ name: "Esqueleto" });
+  skeleton.statBlock = buildEnemyStatBlock(skeleton);
+  assert.equal(adjustDamageForTarget(skeleton, 7, "contundente").damage, 14);
+  assert.equal(adjustDamageForTarget(skeleton, 7, "veneno").damage, 0);
+  assert.equal(adjustDamageForTarget(skeleton, 7, "cortante").damage, 7);
+  assert.equal(adjustDamageForTarget(skeleton, 7, "mágico").damage, 7);
+});
+
+test("you stand up at the start of your turn, paying half your speed", () => {
+  const goblin = unit({ id: "g", name: "Goblin", zone: "far", surprised: true });
+  const me = unit({ id: "p1", name: "Elara Vex", kind: "player", maxHp: 56, currentHp: 56, conditions: ["prone"] });
+  const c = { ...elara(), conditions: ["prone" as const] };
+  const res = advanceInitiativeToPlayerTurn({ combat: fight([goblin, me]), character: c, fromEndPlayerTurn: false });
+  assert.ok(!res.character.conditions.includes("prone"));
+  assert.equal(res.combat.actionEconomy?.movementFtRemaining, 15);
+});
+
+test("spells scale: cantrips with level, leveled spells with the slot spent", async () => {
+  const { effectiveSpellDice, combatXp, multiattackCount } = await import("../src/lib/combatExtras");
+  assert.equal(effectiveSpellDice(spell("Descarga de Fuego", 0, { damageDice: "1d10" }), 9), "2d10");
+  assert.equal(effectiveSpellDice(spell("Descarga de Fuego", 0, { damageDice: "1d10" }), 17), "4d10");
+  assert.equal(effectiveSpellDice(spell("Bola de Fuego", 3, { damageDice: "8d6" }), 9, 5), "10d6");
+  assert.equal(effectiveSpellDice(spell("Proyectil Mágico", 1, { damageDice: "3d4+3" }), 9, 3), "5d4+5");
+
+  // Fireball with a 4th-level slot spends that slot; with the 3rd ones gone it goes up on its own
+  const c = elara();
+  c.spells.push(spell("Bola de Fuego", 3, { damageDice: "8d6", range: "150 pies", description: "Una explosión de fuego en una esfera de 20 pies de radio." }));
+  const combat = fight([unit({ id: "p1", name: "Elara Vex", kind: "player", zone: "near" }), unit({ id: "e1" })], { phase: "player_turn" });
+  const up = executePlayerCastSpell({ combat, character: c, spellId: "Bola de Fuego", targetX: 0, targetY: 0, slotLevel: 4 });
+  assert.ok(up.ok, up.error);
+  assert.equal(up.character.spellSlots["4"].current, 2);
+  assert.equal(up.character.spellSlots["3"].current, 3);
+  assert.ok(up.events.some((e) => e.includes("nivel 4") && e.includes("9d6")), up.events.join("\n"));
+  c.spellSlots["3"].current = 0;
+  const auto = executePlayerCastSpell({ combat, character: c, spellId: "Bola de Fuego", targetX: 0, targetY: 0 });
+  assert.ok(auto.ok, auto.error);
+  assert.equal(auto.character.spellSlots["4"].current, 2);
+
+  // Experience by challenge rating; multiattack read from the stat block
+  const ogre = unit({ name: "Ogro" });
+  ogre.statBlock = buildEnemyStatBlock(ogre);
+  const goblin = unit({ name: "Goblin" });
+  goblin.statBlock = buildEnemyStatBlock(goblin);
+  assert.equal(combatXp({ combatants: [ogre, goblin] }), 450 + 50);
+  const thug = unit({ name: "Matón" });
+  thug.statBlock = buildEnemyStatBlock(thug);
+  assert.equal(multiattackCount(thug), 2);
+  assert.equal(multiattackCount(goblin), 1);
+});

@@ -178,9 +178,11 @@ export function tryPlayerOpportunityAttack(params: {
   const dice = weapon?.damageDice || "1d4";
   let dmg = Math.max(1, rollFormula(`${dice}${mod ? (mod > 0 ? `+${mod}` : `${mod}`) : ""}`).total);
   if (d20.critical === "nat20") dmg += Math.max(1, rollFormula(dice.replace(/[+-]\d+$/, "")).total);
+  const adjusted = adjustDamageForTarget(enemy, dmg, weapon?.damageType);
+  dmg = adjusted.damage;
   enemy.currentHp = Math.max(0, enemy.currentHp - dmg);
   events.push(
-    `⚡ Ataque de oportunidad con ${name} contra ${enemy.name} al huir (${total} vs CA ${enemy.ac}): ${dmg} de daño${enemy.currentHp === 0 ? " — ¡ABATIDO!" : ` (${enemy.currentHp}/${enemy.maxHp})`}.`
+    `⚡ Ataque de oportunidad con ${name} contra ${enemy.name} al huir (${total} vs CA ${enemy.ac}): ${dmg} de daño${adjusted.note ? ` (${adjusted.note})` : ""}${enemy.currentHp === 0 ? " — ¡ABATIDO!" : ` (${enemy.currentHp}/${enemy.maxHp})`}.`
   );
   return true;
 }
@@ -452,4 +454,119 @@ export function applyArcaneRecovery(character: Character): { character: Characte
   if (!recovered.length) return { character, recovered };
   next.arcaneRecoveryUsed = true;
   return { character: next, recovered };
+}
+
+// ── Conditions and damage types ──────────────────────────────────────────────
+
+/** 5e: advantage and disadvantage cancel out, however many sources each has. */
+export function combineAdvantage(advantage: boolean, disadvantage: boolean): "normal" | "advantage" | "disadvantage" {
+  if (advantage && !disadvantage) return "advantage";
+  if (disadvantage && !advantage) return "disadvantage";
+  return "normal";
+}
+
+/**
+ * How attacking this target is affected by its conditions: a prone target is easy to hit up close
+ * but hard at range; a restrained one is easy either way.
+ */
+export function targetConditionMode(target: Combatant, distanceFt: number): { advantage: boolean; disadvantage: boolean } {
+  const prone = target.conditions.includes("prone");
+  const restrained = target.conditions.includes("restrained");
+  return {
+    advantage: restrained || (prone && distanceFt <= 5),
+    disadvantage: prone && distanceFt > 5,
+  };
+}
+
+/** Standing up from prone costs half the speed. Returns the feet spent (0 when not prone). */
+export function standUp(unit: Combatant, speedFt: number, events: string[], who?: string): number {
+  if (!unit.conditions.includes("prone") || unit.currentHp <= 0) return 0;
+  unit.conditions = unit.conditions.filter((c) => c !== "prone");
+  const cost = Math.floor(speedFt / 2 / 5) * 5;
+  events.push(`🧍 ${who ?? unit.name} se levanta del suelo (gasta ${cost} pies de movimiento).`);
+  return cost;
+}
+
+const strip = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+/**
+ * Applies the target's immunities, resistances and vulnerabilities from its stat block.
+ * Generic types ("físico", "mágico") match nothing: only named damage types count.
+ */
+export function adjustDamageForTarget(
+  target: Combatant,
+  damage: number,
+  damageType?: string
+): { damage: number; note?: string } {
+  const block = target.statBlock;
+  if (!block || !damageType || damage <= 0) return { damage };
+  const type = strip(damageType);
+  if (!type || /^(fisico|magico)$/.test(type)) return { damage };
+  const has = (list?: string[]) => (list || []).some((e) => strip(e).includes(type));
+  if (has(block.immunities)) return { damage: 0, note: `inmune a ${damageType}` };
+  if (has(block.resistances)) return { damage: Math.max(1, Math.floor(damage / 2)), note: `resiste ${damageType}: mitad` };
+  if (has(block.vulnerabilities)) return { damage: damage * 2, note: `vulnerable a ${damageType}: doble` };
+  return { damage };
+}
+
+/** Spell save DC of the character (8 + proficiency + casting ability). */
+export function spellSaveDcOf(character: Character): number {
+  const a = character.abilities;
+  const ability: AbilityKey =
+    character.spellcastingAbility || (a.int >= a.wis && a.int >= a.cha ? "int" : a.wis >= a.cha ? "wis" : "cha");
+  return 8 + Math.ceil(character.level / 4) + 1 + abilityModifier(a[ability]);
+}
+
+// ── Spell scaling, experience, multiattack ───────────────────────────────────
+
+/** Cantrips grow with the caster: ×2 dice at level 5, ×3 at 11, ×4 at 17. */
+export function cantripTier(characterLevel: number): number {
+  return characterLevel >= 17 ? 4 : characterLevel >= 11 ? 3 : characterLevel >= 5 ? 2 : 1;
+}
+
+/**
+ * The dice a spell really rolls: cantrips scale with the caster's level, and a spell cast with a
+ * higher slot adds one die per level above its own (Magic Missile adds a dart: 1d4+1).
+ */
+export function effectiveSpellDice(spell: Spell, characterLevel: number, slotLevel?: number): string {
+  const base = spell.damageDice || (spell.level === 0 ? "1d10" : `${spell.level + 1}d6`);
+  const m = base.replace(/\s+/g, "").match(/^(\d*)d(\d+)([+-]\d+)?$/i);
+  if (!m) return base;
+  let count = parseInt(m[1] || "1", 10);
+  const sides = parseInt(m[2], 10);
+  let mod = m[3] ? parseInt(m[3], 10) : 0;
+  if (spell.level === 0) {
+    count *= cantripTier(characterLevel);
+  } else {
+    const extra = Math.max(0, (slotLevel ?? spell.level) - spell.level);
+    count += extra;
+    if (/proyectil m[aá]gico|misil m[aá]gico|magic missile/i.test(spell.name)) mod += extra;
+  }
+  return `${count}d${sides}${mod ? (mod > 0 ? `+${mod}` : `${mod}`) : ""}`;
+}
+
+const XP_BY_CR: Record<string, number> = {
+  "0": 10, "1/8": 25, "1/4": 50, "1/2": 100, "1": 200, "2": 450, "3": 700, "4": 1100, "5": 1800, "6": 2300,
+  "7": 2900, "8": 3900, "9": 5000, "10": 5900, "11": 7200, "12": 8400, "13": 10000, "14": 11500, "15": 13000,
+};
+
+/** 5e experience for a creature of this challenge rating (75 when it is unknown). */
+export function xpForCr(cr?: string): number {
+  return (cr && XP_BY_CR[cr.trim()]) || 75;
+}
+
+/** Experience for a won fight: every enemy by its challenge rating (a solo hero keeps it all). */
+export function combatXp(combat: Pick<CombatState, "combatants">): number {
+  return combat.combatants.filter((c) => c.kind === "enemy").reduce((sum, e) => sum + xpForCr(e.statBlock?.cr), 0);
+}
+
+const COUNT_WORDS: Record<string, number> = { dos: 2, tres: 3, cuatro: 4, two: 2, three: 3, four: 4 };
+
+/** How many weapon attacks a creature makes on its turn ("Multiataque: dos ataques…"). */
+export function multiattackCount(unit: Combatant): number {
+  const multi = (unit.statBlock?.actions || []).find((a) => /multiataque|multiattack/i.test(a.name));
+  if (!multi) return 1;
+  const word = multi.description.toLowerCase().match(/\b(dos|tres|cuatro|two|three|four|\d)\b/)?.[1];
+  const n = word ? COUNT_WORDS[word] ?? parseInt(word, 10) : 2;
+  return Math.min(4, Math.max(1, n || 2));
 }

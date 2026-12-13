@@ -51,6 +51,7 @@ import {
 import { CharacterModal } from "./CharacterModal";
 import { CombatActionDock } from "./CombatActionDock";
 import { LootPanel } from "./LootPanel";
+import { effectiveSpellDice } from "@/lib/combatExtras";
 import { CompendiumCategory, CompendiumModal } from "./CompendiumModal";
 import { DieSides } from "./Dice3DCanvas";
 import { DiceRollerOverlay, DiceTrayRequest } from "./DiceRollerOverlay";
@@ -572,6 +573,7 @@ export function TabletopView({
       | "end_concentration";
     lootIds?: string[];
     takeGold?: boolean;
+    slotLevel?: number;
     reactionPrefs?: ReactionPrefs;
     targetId?: string;
     combatantId?: string;
@@ -805,7 +807,7 @@ export function TabletopView({
       const isSingleAttack = meta && !meta.isHealing && meta.shape === "single" && !meta.autoHit;
       const { count, sides } = isSingleAttack
         ? { count: 1, sides: 20 as DieSides }
-        : parseFormulaDice(sp?.damageDice || "2d6", 6);
+        : parseFormulaDice(sp ? effectiveSpellDice(sp, bundle.character.level, payload.slotLevel) : "2d6", 6);
       setDiceTrayResult(null);
       setDiceTrayResolving(false);
       setDiceTrayRequest({
@@ -1491,6 +1493,7 @@ export function TabletopView({
                     x,
                     y,
                     targetId,
+                    slotLevel: spell.castAtLevel,
                   })
                 }
                 onSyncCombatants={() => runCombatAction({ type: "sync_combatants" })}
@@ -1687,6 +1690,19 @@ export function TabletopView({
                           ))}
                         </div>
                       )}
+
+                    {msg.metadata?.sources && msg.metadata.sources.length > 0 && (
+                      <details className="mt-3 text-[11px] text-stone-400">
+                        <summary className="cursor-pointer select-none text-stone-500 hover:text-stone-300">
+                          📖 Consultado en tus libros ({msg.metadata.sources.length})
+                        </summary>
+                        <ul className="mt-1 space-y-0.5 pl-4">
+                          {msg.metadata.sources.map((s) => (
+                            <li key={s} className="list-disc">{s}</li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
                   </article>
                 );
               })}

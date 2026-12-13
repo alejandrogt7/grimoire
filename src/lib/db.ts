@@ -25,7 +25,7 @@ import { extractMemoryKeywords } from "./memory";
 import { extractMapMemory } from "./mapgen";
 import { calculateArmorClass } from "./rules";
 
-const DATA_DIR = path.join(process.cwd(), "data");
+const DATA_DIR = process.env.GRIMOIRE_DATA_DIR || path.join(process.cwd(), "data");
 const DB_PATH = path.join(DATA_DIR, "grimoire.db");
 
 declare global {

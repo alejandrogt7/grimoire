@@ -19,7 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { evaluateLineOfSightAndCover, getWeaponRangeInfo, tileDistanceFt } from "@/lib/battlemap";
-import { findReactionSpell, hitChance, reactionPrefs } from "@/lib/combatExtras";
+import { combineAdvantage, findReactionSpell, hitChance, reactionPrefs, targetConditionMode } from "@/lib/combatExtras";
 import { abilityModifier, getPrimaryAttackAbility, proficiencyBonus } from "@/lib/rules";
 import { isPlayerTurnActive, normalizeEconomy } from "@/lib/combatEngine";
 import { inferSpellTacticalMeta } from "@/lib/spellTemplates";
@@ -134,12 +134,14 @@ export function CombatActionDock({
     livingEnemies.some(
       (e) => typeof e.x === "number" && typeof e.y === "number" && tileDistanceFt({ x: playerUnit.x!, y: playerUnit.y! }, { x: e.x, y: e.y }) <= 5
     );
-  const attackMode: "normal" | "advantage" | "disadvantage" =
-    playerUnit?.hidden || activeTarget?.conditions.includes("prone") || activeTarget?.conditions.includes("restrained")
-      ? "advantage"
-      : (rangedShot && enemyAdjacent) || (rangedShot && targetDistFt !== null && targetDistFt > weaponRange.normalFt)
-        ? "disadvantage"
-        : "normal";
+  const condMode = activeTarget ? targetConditionMode(activeTarget, targetDistFt ?? 5) : { advantage: false, disadvantage: false };
+  const attackMode = combineAdvantage(
+    Boolean(playerUnit?.hidden) || condMode.advantage,
+    (rangedShot && Boolean(enemyAdjacent)) ||
+      (rangedShot && targetDistFt !== null && targetDistFt > weaponRange.normalFt) ||
+      condMode.disadvantage ||
+      Boolean(playerUnit?.conditions.includes("prone") || playerUnit?.conditions.includes("restrained"))
+  );
   const attackOdds = activeTarget ? Math.round(hitChance(attackBonus, activeTarget.ac + coverBonus, attackMode) * 100) : 0;
   const coverLabel = coverBonus >= 5 ? "cobertura ¾ (+5)" : coverBonus >= 2 ? "cobertura media (+2)" : "";
 
@@ -371,7 +373,9 @@ export function CombatActionDock({
         <div className="mt-2 flex flex-wrap items-center gap-1.5 rounded-xl border border-purple-400/30 bg-purple-950/25 p-2">
           {character.spells.map((sp) => {
             const slot = sp.level > 0 ? character.spellSlots[String(sp.level)] : null;
-            const outOfSlots = sp.level > 0 && (!slot || slot.current <= 0);
+            // A leveled spell can always go up a slot (Fireball with a 4th-level slot)
+            const castLevels = sp.level > 0 ? slotLevels.filter((s) => s.level >= sp.level && s.current > 0).map((s) => s.level) : [];
+            const outOfSlots = sp.level > 0 && castLevels.length === 0;
             const isActive = activeSpell?.id === sp.id;
             const isReaction = REACTION_SPELL_RE.test(sp.name.trim());
             const isBonus = /adicional|bonus/i.test(sp.castingTime || "");
@@ -406,6 +410,27 @@ export function CombatActionDock({
                   {sp.level === 0 ? "Truco" : `Nv.${sp.level} (${slot?.current ?? 0})`}
                 </span>
               </button>
+              {isActive && castLevels.length > 1 && (
+                <span className="ml-1 inline-flex items-center gap-0.5 rounded-xl border border-orange-400/40 bg-black/40 px-1 py-0.5" role="group" aria-label="Nivel del espacio">
+                  {castLevels.map((lvl) => {
+                    const chosen = (activeSpell?.castAtLevel ?? castLevels[0]) === lvl;
+                    return (
+                      <button
+                        key={lvl}
+                        type="button"
+                        onClick={() => onSelectSpell({ ...sp, castAtLevel: lvl })}
+                        title={`Lanzar con un espacio de nivel ${lvl}${lvl > sp.level ? ` (+${lvl - sp.level} nivel${lvl - sp.level > 1 ? "es" : ""}: más daño)` : ""}`}
+                        aria-pressed={chosen}
+                        className={`rounded-lg px-1.5 font-serif text-[11px] font-bold cursor-pointer ${
+                          chosen ? "bg-orange-500/40 text-amber-50" : "text-amber-200/70 hover:bg-white/10"
+                        }`}
+                      >
+                        {ROMAN[lvl]}
+                      </button>
+                    );
+                  })}
+                </span>
+              )}
               </span>
             );
           })}

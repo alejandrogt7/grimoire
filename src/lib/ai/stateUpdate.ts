@@ -1,5 +1,5 @@
 import { buildEnemyStatBlock } from "../bestiary";
-import { buildCombatLoot } from "../combatExtras";
+import { buildCombatLoot, combatXp } from "../combatExtras";
 import {
   EMPTY_COMBAT,
   getBattlemapMemory,
@@ -282,7 +282,7 @@ export function applyRefereeStateUpdate(
     if (livingEnemies.length === 0 && combatState.combatants.some((c) => c.kind === "enemy")) {
       // Same victory XP rule as the deterministic combat engine, unless the Referee already awarded XP.
       if (!update.xpDelta) {
-        const xpAwarded = combatState.combatants.filter((c) => c.kind === "enemy").length * 75;
+        const xpAwarded = combatXp(combatState);
         const patched = applyCharacterPatch(character, { xpDelta: xpAwarded });
         character = patched.character;
         saveCharacter(character);

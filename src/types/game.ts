@@ -66,6 +66,8 @@ export interface Spell {
   damageDice?: string;
   castingTime: string;
   range: string;
+  /** Chosen in the action bar for this cast only: the slot level to spend (upcasting). Never saved. */
+  castAtLevel?: number;
 }
 
 export interface SpellSlotLevel {
@@ -602,6 +604,8 @@ export interface MessageMetadata {
   suggestedActions?: string[];
   modelUsed?: string;
   pendingRoll?: PendingRoll;
+  /** Passages of the player's books consulted for this turn ("Manual del Jugador, p. 195 — Presa"). */
+  sources?: string[];
 }
 
 export interface ChatMessage {

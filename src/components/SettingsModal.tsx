@@ -13,6 +13,7 @@ import {
   Zap,
 } from "lucide-react";
 import { AIProviderType, AppSettings, RoleModelConfig } from "@/types/game";
+import { LibraryManager } from "./LibraryManager";
 
 interface SettingsModalProps {
   open: boolean;
@@ -607,6 +608,8 @@ export function SettingsModal({ open, onClose, onSaved }: SettingsModalProps) {
                 </div>
               </div>
             </div>
+
+            <LibraryManager />
 
             {statusMsg && (
               <div className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200">

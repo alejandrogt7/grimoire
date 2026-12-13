@@ -52,7 +52,16 @@ import {
 } from "./rules";
 import { resolveEnemyStatblockFromNpc } from "./simulation";
 import {
+  adjustDamageForTarget,
   casterSpellName,
+  combatXp,
+  combineAdvantage,
+  effectiveSpellDice,
+  lowestSlotAtLeast,
+  multiattackCount,
+  spellSaveDcOf,
+  standUp,
+  targetConditionMode,
   damagePlayer,
   enemySaveBonus,
   expireTurnEffects,
@@ -836,17 +845,21 @@ export function executePlayerWeaponAttack(params: {
       );
 
   const usingRangedAttack = ranged || (rangeInfo.isThrown && gridDistFt > 5);
-  const situationalAdv =
-    player.hidden || params.reckless || target.conditions.includes("prone") || target.conditions.includes("restrained")
-      ? "advantage"
-      : (usingRangedAttack && meleeHostileAdjacent) || isLongRangeDisadv
-        ? "disadvantage"
-        : "normal";
+  const targetMode = targetConditionMode(target, gridDistFt);
+  const attackerHampered = player.conditions.includes("prone") || player.conditions.includes("restrained");
+  const situationalAdv = combineAdvantage(
+    Boolean(player.hidden || params.reckless || targetMode.advantage),
+    (usingRangedAttack && meleeHostileAdjacent) || isLongRangeDisadv || targetMode.disadvantage || attackerHampered
+  );
 
   const advReason = player.hidden
     ? "Desde Oculto"
     : params.reckless
       ? "Ataque Temerario"
+      : target.conditions.includes("restrained")
+        ? `${target.name} está apresado`
+        : target.conditions.includes("prone")
+          ? gridDistFt > 5 ? `${target.name} está derribado (a distancia: desventaja)` : `${target.name} está derribado`
       : isLongRangeDisadv
         ? `Alcance largo (${gridDistFt} pies)`
         : usingRangedAttack && meleeHostileAdjacent
@@ -947,6 +960,8 @@ export function executePlayerWeaponAttack(params: {
       sneakAdded = true;
     }
 
+    const weaponAdjusted = adjustDamageForTarget(target, totalDmg, weapon?.damageType);
+    totalDmg = weaponAdjusted.damage;
     damageRoll = {
       formula: `${rolled.normalized}${sneakAdded ? (d20.critical === "nat20" ? " + 2d6 Furtivo" : " + 1d6 Furtivo") : ""}`,
       total: totalDmg,
@@ -994,7 +1009,7 @@ export function executePlayerWeaponAttack(params: {
   let xpAwarded = 0;
   if (remaining.length === 0) {
     combatEnded = true;
-    xpAwarded = workingCombat.combatants.filter((c) => c.kind === "enemy").length * 75;
+    xpAwarded = combatXp(workingCombat);
     const xpPatched = applyCharacterPatch(workingChar, { xpDelta: xpAwarded });
     workingChar = xpPatched.character;
     workingCombat.active = false;
@@ -1054,10 +1069,12 @@ export function executePlayerDamageRoll(params: {
     extraText = ` + ${pending.extraDice} ${pending.extraLabel || "extra"}`;
   }
 
+  const typed = adjustDamageForTarget(target, total, pending.damageType);
+  total = typed.damage;
   target.currentHp = Math.max(0, target.currentHp - total);
   target.morale = computeEnemyMorale(target);
   const events = [
-    `${pending.source === "spell" ? "✨" : "🩸"} ${pending.sourceName} → ${target.name}: ${pending.critical ? "¡CRÍTICO! " : ""}${total} de daño ${pending.damageType}${target.currentHp === 0 ? " — ¡ABATIDO!" : ` (${target.currentHp}/${target.maxHp} PG)`}`,
+    `${pending.source === "spell" ? "✨" : "🩸"} ${pending.sourceName} → ${target.name}: ${pending.critical ? "¡CRÍTICO! " : ""}${total} de daño ${pending.damageType}${typed.note ? ` (${typed.note})` : ""}${target.currentHp === 0 ? " — ¡ABATIDO!" : ` (${target.currentHp}/${target.maxHp} PG)`}`,
   ];
 
   const rollResult: RollResult = {
@@ -1085,7 +1102,7 @@ export function executePlayerDamageRoll(params: {
   let xpAwarded = 0;
   if (remaining.length === 0) {
     combatEnded = true;
-    xpAwarded = workingCombat.combatants.filter((c) => c.kind === "enemy").length * 75;
+    xpAwarded = combatXp(workingCombat);
     workingChar = applyCharacterPatch(workingChar, { xpDelta: xpAwarded }).character;
     workingCombat.active = false;
     workingCombat.phase = "ended";
@@ -1324,6 +1341,14 @@ export function advanceInitiativeToPlayerTurn(params: {
         ...FRESH_ECONOMY,
         movementFtRemaining: nextChar.speed || 30,
       };
+      // Standing up from prone costs half your speed
+      if (actor.conditions.includes("prone") || nextChar.conditions.includes("prone")) {
+        const cost = Math.floor((nextChar.speed || 30) / 2 / 5) * 5;
+        actor.conditions = actor.conditions.filter((c) => c !== "prone");
+        nextChar = { ...nextChar, conditions: nextChar.conditions.filter((c) => c !== "prone") };
+        nextCombat.actionEconomy.movementFtRemaining = Math.max(0, (nextChar.speed || 30) - cost);
+        turnEvents.push(`🧍 Te levantas del suelo (gastas ${cost} pies de movimiento).`);
+      }
       break;
     }
 
@@ -1447,6 +1472,11 @@ function runEnemyTurn(p: {
   const ranged = isRangedCombatant(actor) || caster;
   const maxRangeFt = caster ? 120 : 80;
   actor.morale = computeEnemyMorale(actor);
+  // Conditions: restrained creatures cannot move; standing up from prone costs half the speed
+  const restrained = actor.conditions.includes("restrained");
+  let moveSteps = restrained ? 0 : 6;
+  const standCost = restrained ? 0 : standUp(actor, 30, events);
+  if (standCost) moveSteps = Math.max(0, moveSteps - standCost / 5);
 
   const distTo = (t: Combatant) =>
     useGrid && onGrid(t) ? tileDistanceFt({ x: actor.x!, y: actor.y! }, { x: t.x, y: t.y }) : t.zone === actor.zone ? 5 : 30;
@@ -1456,7 +1486,7 @@ function runEnemyTurn(p: {
   const alliesStanding = combat.combatants.filter(
     (c) => c.kind === "enemy" && c.id !== actor.id && c.currentHp > 0 && !c.surrendered
   ).length;
-  if (actor.morale === "broken" && (alliesStanding === 0 || randomDie(10) <= 4)) {
+  if (actor.morale === "broken" && (alliesStanding === 0 || (!restrained && randomDie(10) <= 4))) {
     // Nobody left to fight beside it: it throws its weapons down
     if (alliesStanding === 0) {
       actor.surrendered = true;
@@ -1476,7 +1506,7 @@ function runEnemyTurn(p: {
         startY: actor.y!,
         targetX: awayX,
         targetY: awayY,
-        maxSteps: 6,
+        maxSteps: moveSteps,
         allowStopAdjacent: true,
       });
       if (fleePath.steps > 0) {
@@ -1530,7 +1560,7 @@ function runEnemyTurn(p: {
     // Archers and casters do not trade blows: they step back, even if it means an opportunity attack
     if (ranged && dist <= 5) {
       const wasAdjacent = playerAdjacent();
-      const reach = computeReachableTiles({ map: map!, combatants: combat.combatants, moverId: actor.id, maxFeet: 30, disengaged: true });
+      const reach = computeReachableTiles({ map: map!, combatants: combat.combatants, moverId: actor.id, maxFeet: moveSteps * 5, disengaged: true });
       const spot = [...reach.values()]
         .map((t) => ({ ...t, d: tileDistanceFt(t, { x: target.x, y: target.y }) }))
         .filter((t) => t.d >= 15 && t.d <= maxRangeFt && !evaluateLineOfSightAndCover(map!, t, { x: target.x, y: target.y }).terrainBlocked)
@@ -1550,7 +1580,7 @@ function runEnemyTurn(p: {
     if (ranged && dist > 5 && dist <= maxRangeFt) {
       shoots = !evaluateLineOfSightAndCover(map!, { x: actor.x!, y: actor.y! }, { x: target.x, y: target.y }).terrainBlocked;
     }
-    if (dist > 5 && !shoots) {
+    if (dist > 5 && !shoots && moveSteps > 0) {
       const chase = findGridPath({
         map: map!,
         combatants: combat.combatants,
@@ -1559,7 +1589,7 @@ function runEnemyTurn(p: {
         startY: actor.y!,
         targetX: target.x,
         targetY: target.y,
-        maxSteps: 6,
+        maxSteps: moveSteps,
         allowStopAdjacent: true,
       });
       if (chase.steps > 0) {
@@ -1587,7 +1617,7 @@ function runEnemyTurn(p: {
       highGround = ev.highGroundBonus ?? 0;
     }
   } else {
-    if (actor.zone !== target.zone && !(ranged && target.zone !== "melee")) {
+    if (moveSteps > 0 && actor.zone !== target.zone && !(ranged && target.zone !== "melee")) {
       actor.zone = stepZoneToward(actor.zone, target.zone);
       events.push(`👣 ${actor.name} avanza a zona ${zoneLabel(actor.zone)}.`);
     }
@@ -1595,7 +1625,20 @@ function runEnemyTurn(p: {
     shoots = ranged && actor.zone !== target.zone;
   }
 
-  if (!inReach) return character;
+  if (!inReach) {
+    // Stuck in a web with nobody to hit: it spends its action pulling free (Strength vs your spell DC)
+    if (restrained) {
+      const dc = character.concentration?.affectedIds?.includes(actor.id) ? spellSaveDcOf(character) : 12;
+      const roll = randomDie(20) + enemySaveBonus(actor, "str");
+      if (roll >= dc) {
+        actor.conditions = actor.conditions.filter((c) => c !== "restrained");
+        events.push(`🕸️ ${actor.name} se libera a tirones (Fuerza ${roll} vs CD ${dc}).`);
+      } else {
+        events.push(`🕸️ ${actor.name} forcejea sin poder soltarse (Fuerza ${roll} vs CD ${dc}).`);
+      }
+    }
+    return character;
+  }
 
   // ── The attack ──
   const usesSpell = caster && (shoots || ranged);
@@ -1605,53 +1648,59 @@ function runEnemyTurn(p: {
     if (cs.countered) return character;
   }
 
-  const baseAc = targetIsPlayer ? character.ac : target.ac;
-  const effectiveAc = baseAc + Math.max(target.cover ? 2 : 0, coverBonus);
-  const d20 = rollD20(target.dodging ? "disadvantage" : "normal");
-  const atkTotal = d20.chosen + (actor.attackBonus ?? 3) + highGround;
-  let hit = d20.critical === "nat20" || (d20.critical !== "nat1" && atkTotal >= effectiveAc);
-  const verb = usesSpell ? `lanza ${casterSpellName(actor)}` : shoots ? "dispara" : "ataca";
-  const icon = usesSpell ? "✨" : shoots ? "🏹" : "⚔️";
-  const who = targetIsPlayer ? "" : ` a ${target.name}`;
-  const tags = `${highGround ? " desde lo alto" : ""}${target.dodging ? " (Desventaja)" : ""}`;
+  // Multiattack: several weapon blows (spells are one per turn); stops when the target drops
+  const swings = usesSpell || shoots ? 1 : multiattackCount(actor);
+  for (let swing = 0; swing < swings && target.currentHp > 0; swing++) {
+    const baseAc = targetIsPlayer ? character.ac : target.ac;
+    const effectiveAc = baseAc + Math.max(target.cover ? 2 : 0, coverBonus);
+    const targetMode = targetConditionMode(target, distTo(target));
+    const mode = combineAdvantage(targetMode.advantage, Boolean(target.dodging) || targetMode.disadvantage || restrained);
+    const d20 = rollD20(mode);
+    const atkTotal = d20.chosen + (actor.attackBonus ?? 3) + highGround;
+    let hit = d20.critical === "nat20" || (d20.critical !== "nat1" && atkTotal >= effectiveAc);
+    const verb = usesSpell ? `lanza ${casterSpellName(actor)}` : shoots ? "dispara" : "ataca";
+    const icon = usesSpell ? "✨" : shoots ? "🏹" : "⚔️";
+    const who = targetIsPlayer ? "" : ` a ${target.name}`;
+    const tags = `${highGround ? " desde lo alto" : ""}${mode === "disadvantage" ? " (Desventaja)" : mode === "advantage" ? " (Ventaja)" : ""}`;
 
-  if (hit && targetIsPlayer) {
-    const shield = tryShieldReaction({
-      combat,
-      character,
-      attackTotal: atkTotal,
-      effectiveAc,
-      natural20: d20.critical === "nat20",
-      events,
-    });
-    character = shield.character;
-    if (shield.blocked) {
-      // The blow glances off the shield
-      return character;
+    if (hit && targetIsPlayer) {
+      const shield = tryShieldReaction({
+        combat,
+        character,
+        attackTotal: atkTotal,
+        effectiveAc,
+        natural20: d20.critical === "nat20",
+        events,
+      });
+      character = shield.character;
+      if (shield.blocked) {
+        // The blow glances off the shield
+        continue;
+      }
     }
-  }
 
-  if (!hit) {
-    events.push(`🛡️ ${actor.name} ${verb}${who}${tags} (${atkTotal} vs CA ${effectiveAc}): falla.`);
-    return character;
-  }
+    if (!hit) {
+      events.push(`🛡️ ${actor.name} ${verb}${who}${tags} (${atkTotal} vs CA ${effectiveAc}): falla.`);
+      continue;
+    }
 
-  const dice = actor.damageDice || "1d6+1";
-  let dmg = Math.max(1, rollFormula(dice).total);
-  if (d20.critical === "nat20") dmg += Math.max(1, rollFormula(dice.replace(/[+-]\d+$/, "")).total);
-  if (targetIsPlayer) {
-    if (player.raging && !usesSpell) dmg = Math.max(1, Math.floor(dmg / 2));
-    const afterEvents: string[] = [];
-    character = damagePlayer(combat, character, dmg, afterEvents);
-    events.push(
-      `${icon} ${actor.name} ${verb}${tags} (${atkTotal} vs CA ${effectiveAc}): ${d20.critical === "nat20" ? "¡CRÍTICO! " : ""}-${dmg} PG${player.raging && !usesSpell ? " (mitad por Furia)" : ""} (${character.currentHp}/${character.maxHp}).`,
-      ...afterEvents
-    );
-  } else {
-    target.currentHp = Math.max(0, target.currentHp - dmg);
-    events.push(
-      `${icon} ${actor.name} ${verb}${who}${tags} (${atkTotal} vs CA ${effectiveAc}): ${d20.critical === "nat20" ? "¡CRÍTICO! " : ""}-${dmg} PG${target.currentHp === 0 ? " — ¡cae al suelo!" : ` (${target.currentHp}/${target.maxHp})`}.`
-    );
+    const dice = actor.damageDice || "1d6+1";
+    let dmg = Math.max(1, rollFormula(dice).total);
+    if (d20.critical === "nat20") dmg += Math.max(1, rollFormula(dice.replace(/[+-]\d+$/, "")).total);
+    if (targetIsPlayer) {
+      if (player.raging && !usesSpell) dmg = Math.max(1, Math.floor(dmg / 2));
+      const afterEvents: string[] = [];
+      character = damagePlayer(combat, character, dmg, afterEvents);
+      events.push(
+        `${icon} ${actor.name} ${verb}${tags} (${atkTotal} vs CA ${effectiveAc}): ${d20.critical === "nat20" ? "¡CRÍTICO! " : ""}-${dmg} PG${player.raging && !usesSpell ? " (mitad por Furia)" : ""} (${character.currentHp}/${character.maxHp}).`,
+        ...afterEvents
+      );
+    } else {
+      target.currentHp = Math.max(0, target.currentHp - dmg);
+      events.push(
+        `${icon} ${actor.name} ${verb}${who}${tags} (${atkTotal} vs CA ${effectiveAc}): ${d20.critical === "nat20" ? "¡CRÍTICO! " : ""}-${dmg} PG${target.currentHp === 0 ? " — ¡cae al suelo!" : ` (${target.currentHp}/${target.maxHp})`}.`
+      );
+    }
   }
   return character;
 }
@@ -1800,7 +1849,7 @@ export function executePlayerShove(params: {
   let xpAwarded = 0;
   if (remaining.length === 0) {
     combatEnded = true;
-    xpAwarded = nextCombat.combatants.filter((c) => c.kind === "enemy").length * 75;
+    xpAwarded = combatXp(nextCombat);
     nextChar = applyCharacterPatch(nextChar, { xpDelta: xpAwarded }).character;
     nextCombat.active = false;
     nextCombat.phase = "ended";
@@ -1824,6 +1873,8 @@ export function executePlayerCastSpell(params: {
   targetId?: string;
   clientRawRolls?: number[];
   serverRollsDamage?: boolean;
+  /** Slot level to spend (upcasting). Defaults to the spell's level, or the lowest higher one left. */
+  slotLevel?: number;
 }): CombatActionResult {
   const { combat, character, spellId, targetX, targetY, targetId, clientRawRolls } = params;
   if (!isPlayerTurnActive(combat)) {
@@ -1849,13 +1900,18 @@ export function executePlayerCastSpell(params: {
   const map = nextCombat.battlemap;
 
   // Check & consume spell slot if leveled spell
+  let castLevel = spell.level;
   if (spell.level > 0) {
-    const slotKey = String(spell.level);
+    const asked = params.slotLevel && params.slotLevel >= spell.level ? String(params.slotLevel) : undefined;
+    const slotKey = asked ?? lowestSlotAtLeast(nextChar, spell.level) ?? String(spell.level);
     const slot = nextChar.spellSlots[slotKey];
+    castLevel = Number(slotKey);
     if (!slot || slot.current <= 0) {
       return {
         ok: false,
-        error: `No te quedan espacios de conjuro de nivel ${spell.level}.`,
+        error: asked
+          ? `No te quedan espacios de conjuro de nivel ${asked}.`
+          : `No te quedan espacios de conjuro de nivel ${spell.level} ni superior.`,
         combat,
         character,
         events: [],
@@ -1942,7 +1998,8 @@ export function executePlayerCastSpell(params: {
   let rollResult: RollResult | undefined;
   let awaitingDamage = false;
 
-  const diceFormula = spell.damageDice || (spell.level === 0 ? "1d10" : `${spell.level + 1}d6`);
+  const diceFormula = effectiveSpellDice(spell, nextChar.level, castLevel);
+  if (castLevel > spell.level) events.push(`⬆️ ${spell.name} con un espacio de nivel ${castLevel} (${diceFormula}).`);
 
   if (meta.isHealing) {
     const healRoll = rollFormula(
@@ -1992,7 +2049,7 @@ export function executePlayerCastSpell(params: {
     if (meta.autoHit) {
       // Magic Missile never misses: the thrown dice are the damage
       const dmg = rollFormula(diceFormula, clientRawRolls);
-      const totalDmg = Math.max(1, dmg.total);
+      const totalDmg = adjustDamageForTarget(target, Math.max(1, dmg.total), spellRef.damageType || "fuerza").damage;
       target.currentHp = Math.max(0, target.currentHp - totalDmg);
       target.morale = computeEnemyMorale(target);
       events.push(`✨ ${spell.name} → ${target.name}: impacta sin fallar, -${totalDmg} PG (${target.currentHp}/${target.maxHp}).`);
@@ -2013,7 +2070,11 @@ export function executePlayerCastSpell(params: {
       };
     } else {
     // A restrained target (Web) is easier to hit
-    const d20 = rollD20(target.conditions.includes("restrained") ? "advantage" : "normal", clientRawRolls);
+    const spellMode = typeof target.x === "number" && typeof target.y === "number"
+      ? targetConditionMode(target, tileDistanceFt({ x: px, y: py }, { x: target.x, y: target.y }))
+      : { advantage: target.conditions.includes("restrained"), disadvantage: false };
+    const spellAdv = combineAdvantage(spellMode.advantage, spellMode.disadvantage);
+    const d20 = rollD20(spellAdv, clientRawRolls);
     const total = d20.chosen + spellAttackBonus;
     const coverAc = map && typeof target.x === "number" && typeof target.y === "number"
       ? evaluateLineOfSightAndCover(map, { x: px, y: py }, { x: target.x, y: target.y }).acBonus
@@ -2044,7 +2105,7 @@ export function executePlayerCastSpell(params: {
     } else if (hit) {
       const expr = d20.critical === "nat20" ? doubleDice(diceFormula) : diceFormula;
       const dmg = rollFormula(expr);
-      const totalDmg = Math.max(1, dmg.total);
+      const totalDmg = adjustDamageForTarget(target, Math.max(1, dmg.total), spellRef.damageType).damage;
       target.currentHp = Math.max(0, target.currentHp - totalDmg);
       target.morale = computeEnemyMorale(target);
       damageRoll = {
@@ -2073,7 +2134,7 @@ export function executePlayerCastSpell(params: {
       dc: targetAc,
       success: hit,
       critical: d20.critical,
-      advantage: target.conditions.includes("restrained") ? "advantage" : "normal",
+      advantage: spellAdv,
       damageRoll,
       reason: coverAc ? `Ataque de conjuro (${spell.school}) · cobertura +${coverAc}` : `Ataque de conjuro (${spell.school})`,
     };
@@ -2157,11 +2218,12 @@ export function executePlayerCastSpell(params: {
       for (const v of victims) {
         const saveRoll = randomDie(20) + enemySaveBonus(v, meta.saveAbility || spellRef.save || "dex");
         const saved = saveRoll >= spellSaveDc;
-        const dealt = saved ? Math.max(1, Math.floor(fullDmg / 2)) : fullDmg;
+        const typed = adjustDamageForTarget(v, saved ? Math.max(1, Math.floor(fullDmg / 2)) : fullDmg, spellRef.damageType);
+        const dealt = typed.damage;
         v.currentHp = Math.max(0, v.currentHp - dealt);
         v.morale = computeEnemyMorale(v);
         events.push(
-          `🔥 ${spell.name} sobre ${v.name}: Salvación ${saveRoll} vs CD ${spellSaveDc} (${saved ? "mitad" : "falla"}) → -${dealt} PG (${v.currentHp}/${v.maxHp}).`
+          `🔥 ${spell.name} sobre ${v.name}: Salvación ${saveRoll} vs CD ${spellSaveDc} (${saved ? "mitad" : "falla"}) → -${dealt} PG${typed.note ? ` (${typed.note})` : ""} (${v.currentHp}/${v.maxHp}).`
         );
         if (v.currentHp === 0) {
           events.push(`💀 ¡${v.name} cae calcinado/derrotado!`);
@@ -2203,7 +2265,7 @@ export function executePlayerCastSpell(params: {
   let xpAwarded = 0;
   if (remaining.length === 0) {
     combatEnded = true;
-    xpAwarded = nextCombat.combatants.filter((c) => c.kind === "enemy").length * 75;
+    xpAwarded = combatXp(nextCombat);
     nextChar = applyCharacterPatch(nextChar, { xpDelta: xpAwarded }).character;
     nextCombat.active = false;
     nextCombat.phase = "ended";

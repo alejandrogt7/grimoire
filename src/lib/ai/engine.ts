@@ -10,6 +10,7 @@ import {
   upsertCompanion,
   upsertNpc,
 } from "@/lib/db";
+import { buildLibraryContext, citeHit } from "@/lib/library";
 import { appendCombatLog, buildCombatLoot, endConcentration, takeLoot } from "@/lib/combatExtras";
 import { buildMapKey } from "@/lib/mapgen";
 import {
@@ -278,6 +279,7 @@ export async function runDeterministicCombatAction(params: {
     /** take_loot: the entries to keep; takeGold picks up the coin too. Empty and no gold = leave it all. */
     lootIds?: string[];
     takeGold?: boolean;
+    slotLevel?: number;
     reactionPrefs?: { shield?: boolean; counterspell?: boolean; opportunity?: boolean };
     combatantId?: string;
     spellId?: string;
@@ -644,6 +646,7 @@ export async function runDeterministicCombatAction(params: {
       targetY: params.action.y,
       targetId: params.action.targetId,
       clientRawRolls: params.action.clientRawRolls,
+      slotLevel: params.action.slotLevel,
     });
   } else if (params.action.type === "move_ability" && params.action.move) {
     res = executePlayerCombatMove({
@@ -904,6 +907,10 @@ export async function processOocMessage(params: {
 
   const settings = getSettings();
   const snapshot = buildWorldSnapshot(bundle, params.question);
+  // Out-of-character questions are often about rules or lore: give the DM both shelves
+  const oocRules = buildLibraryContext({ query: params.question, kind: "rules", budget: 2600, limit: 4 });
+  const oocLore = buildLibraryContext({ query: params.question, kind: "lore", budget: 1600, limit: 2 });
+  const oocLibrary = [oocRules.text, oocLore.text].filter(Boolean).join("\n\n");
   params.callbacks?.onPhase?.("El Master responde fuera de personaje (OOC)...");
 
   addMessage(params.campaignId, "user", `/ooc ${params.question}`);
@@ -915,7 +922,7 @@ export async function processOocMessage(params: {
 Responde en ${settings.uiLanguage === "en" ? "inglés" : "español"} de forma clara, breve y útil sobre reglas, detalles de la escena, iluminación, distancias, tono o dirección de la campaña.
 NO avances la escena ni tires dados ni modifiques el mundo; solo aclara dudas o confirma ajustes narrativos que te pida el jugador.
 
-${snapshot}`,
+${snapshot}${oocLibrary ? `\n\n${oocLibrary}` : ""}`,
     },
     { role: "user", content: params.question },
   ];
@@ -927,8 +934,10 @@ ${snapshot}`,
       )
     : await callLLM({ config: settings.narrator, settings, messages, jsonMode: false });
 
+  const oocSources = [...oocRules.hits, ...oocLore.hits].map(citeHit);
   addMessage(params.campaignId, "system", `**[OOC Master]** ${resp.text}`, {
     modelUsed: `${resp.provider}:${resp.model}`,
+    sources: oocSources.length ? oocSources : undefined,
   });
 
   return {
@@ -1112,7 +1121,7 @@ export async function processPlayerAction(params: {
     hasRollResult: Boolean(params.skipRollCheck),
     userContent: `${snapshot}\n\n=== HISTORIAL RECIENTE ===\n${recentHistory
       .map((m) => `${m.role === "user" ? "JUGADOR" : "DM"}: ${m.content}`)
-      .join("\n\n")}${directivesText ? `\n\n${directivesText}` : ""}\n\n=== NUEVA ACCIÓN DEL JUGADOR ===\n"${params.actionText}"\n\nEvalúa esta acción y devuelve SOLO el JSON.`,
+      .join("\n\n")}${directivesText ? `\n\n${directivesText}` : ""}${rulesBlock(params.actionText)}\n\n=== NUEVA ACCIÓN DEL JUGADOR ===\n"${params.actionText}"\n\nEvalúa esta acción y devuelve SOLO el JSON.`,
   });
   if (refereeRun.data) refData = refereeRun.data;
 
@@ -1303,7 +1312,7 @@ export async function resolveRollAndContinue(params: {
       hasRollResult: true,
       userContent: `${snapshot}\n\n=== HISTORIAL RECIENTE ===\n${recentHistory
         .map((m) => `${m.role === "user" ? "JUGADOR" : "DM"}: ${m.content}`)
-        .join("\n\n")}${directivesText ? `\n\n${directivesText}` : ""}\n\n=== ACCIÓN QUE DESENCADENÓ LA TIRADA ===\n"${pending.originalAction}"\n\n${rollSummaryText}\n\nCalcula las consecuencias mecánicas exactas en JSON.`,
+        .join("\n\n")}${directivesText ? `\n\n${directivesText}` : ""}${rulesBlock(`${pending.originalAction} ${rollResult.label}`)}\n\n=== ACCIÓN QUE DESENCADENÓ LA TIRADA ===\n"${pending.originalAction}"\n\n${rollSummaryText}\n\nCalcula las consecuencias mecánicas exactas en JSON.`,
     });
     if (refereeRun.data) refData = refereeRun.data;
     refereeWarning = refereeRun.warning;
@@ -1374,6 +1383,12 @@ export async function resolveRollAndContinue(params: {
   };
 }
 
+/** Rules passages from the player's books that match the action (empty without a library). */
+function rulesBlock(query: string): string {
+  const ctx = buildLibraryContext({ query, kind: "rules", budget: 2400, limit: 3 });
+  return ctx.text ? `\n\n${ctx.text}` : "";
+}
+
 async function runNarratorStage(params: {
   bundle: CampaignBundle;
   actionText: string;
@@ -1399,6 +1414,17 @@ async function runNarratorStage(params: {
     }));
 
   const directives = getPendingDirectives(params.bundle);
+  // Lore of the place and the action from the player's Faerûn books; rules consulted by the referee
+  const lore = buildLibraryContext({
+    query: `${params.actionText} ${params.bundle.campaign.currentLocation}`,
+    kind: "lore",
+    budget: 2000,
+    limit: 3,
+  });
+  const consulted = [
+    ...buildLibraryContext({ query: params.actionText, kind: "rules", limit: 3 }).hits,
+    ...lore.hits,
+  ].map(citeHit);
   const contextDirective = [
     snapshot,
     formatDirectivesBlock(directives),
@@ -1411,6 +1437,7 @@ async function runNarratorStage(params: {
     params.stateChanges.length
       ? `=== CAMBIOS APLICADOS EN FICHA/MUNDO ===\n${params.stateChanges.join(" | ")}`
       : "",
+    lore.text,
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -1460,6 +1487,7 @@ async function runNarratorStage(params: {
     rollResult: params.rollResult,
     stateChanges: params.stateChanges.length ? params.stateChanges : undefined,
     modelUsed: `${resp.provider}:${resp.model}`,
+    sources: consulted.length ? consulted : undefined,
   });
 
   // Organic Fog-of-Discovery: reveal ONLY NPCs and Cities explicitly mentioned in the narration!

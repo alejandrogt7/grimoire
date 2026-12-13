@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "tsc -p tsconfig.test.json && node --test .test-dist/tests/rules.test.js .test-dist/tests/simulation.test.js .test-dist/tests/combat.test.js .test-dist/tests/memory.test.js .test-dist/tests/referee.test.js .test-dist/tests/directives.test.js .test-dist/tests/loreMatcher.test.js .test-dist/tests/mapgen.test.js .test-dist/tests/enemies.test.js .test-dist/tests/reactions.test.js"
+    "test": "tsc -p tsconfig.test.json && node --test .test-dist/tests/rules.test.js .test-dist/tests/simulation.test.js .test-dist/tests/combat.test.js .test-dist/tests/memory.test.js .test-dist/tests/referee.test.js .test-dist/tests/directives.test.js .test-dist/tests/loreMatcher.test.js .test-dist/tests/mapgen.test.js .test-dist/tests/enemies.test.js .test-dist/tests/reactions.test.js .test-dist/tests/library.test.js"
   },
   "dependencies": {
     "@types/three": "^0.187.0",
@@ -20,6 +20,7 @@
     "react-dom": "^19.0.0",
     "tailwind-merge": "^2.6.0",
     "three": "^0.187.0",
+    "unpdf": "^1.9.1",
     "zod": "^3.24.2"
   },
   "devDependencies": {

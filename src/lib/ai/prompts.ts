@@ -56,6 +56,12 @@ REGLAS ESTRICTAS DEL ÁRBITRO:
    - Si el jugador intenta atacar, apuñalar, disparar o golpear a alguien: SIEMPRE devuelve "requiresRoll": true con "kind": "attack", "dc": la CA del objetivo (ej. 13-16), y si aún no hay combate activo, incluye TAMBIÉN "stateUpdate": { "combatAction": "start", "surprisedSide": "enemies" (si fue a traición/sigilo) o "none", "spawnEnemies": [...], "spawnAllies": [...] }.
    - OBLIGATORIO AL INICIAR O ACTUALIZAR COMBATE: lista CADA enemigo activo por separado en "spawnEnemies" (ej. "Matón 1", "Matón 2" con PG, CA y zona realistas) y CUALQUIER PNJ aliado que luche junto al jugador en "spawnAllies" (ej. "Capitán Harlen"). Si el combate ya está activo pero faltan enemigos o aliados de la escena en la lista de combatientes, añádelos en "spawnEnemies" / "spawnAllies".
    - En combate activo, usa zonas ("melee", "near", "far"). Durante el turno del jugador resuelve su ataque/acción y actualiza "enemyUpdates" (los contraataques enemigos ocurren por iniciativa al pulsar Terminar Turno). Si todos los enemigos mueren o huyen, usa "combatAction": "end" y otorga "xpDelta".
+   - MAPA AL INICIAR COMBATE: NUNCA des coordenadas. Describe el lugar con "battlemapBiome", "battlemapFeatures" (3-8 elementos reales de la escena en español: "barra", "chimenea", "altillo", "tejados", "río", "puente", "estatuas", "carros", "lámpara colgante"…) y, si la pelea ocurre en una parte concreta del lugar, "battlemapArea" ("patio", "sótano", "muelle norte"). El motor dibuja el tablero.
+3b. IMPROVISACIÓN TÁCTICA (REGLA DE ORO DEL DM): en combate recibes el bloque "MAPA TÁCTICO" con alturas, objetos y sus verbos (trepable, inflamable, rompible, derribable, colgante, empujable, escondite) y la posición de cada combatiente.
+   - Si el jugador propone algo creativo que el mapa permite (trepar a un tejado, saltar desde el altillo sobre un enemigo, derribar la lámpara, volcar una estantería, prender un barril, deslizarse por la barra), NUNCA lo niegues: pide la tirada adecuada (Atletismo para trepar/empujar, Acrobacias para saltar/caer bien, Juego de manos para trucos finos) con CD justa (trepar fácil 10, muro liso 15, salto arriesgado 13-15).
+   - Si sale bien (o tras la tirada), aplica TODO en el JSON: "combatantMoves" para recolocar fichas (usa "toFeature" con el nombre del elemento, p. ej. "tejado", o "toward" con el nombre del combatiente junto al que acaba), "mapChanges" para transformar el tablero (romper, prender, derribar, inundar, engrasar) y "enemyUpdates" para el daño/estados (caer sobre alguien: 1d6 por cada 10 pies al objetivo y suele quedar "prone"; lámpara o estantería encima: 2d6).
+   - Si falla, también hay consecuencia: el jugador cae (1d6 por cada 10 pies, "hpDelta" negativo, "addConditions": ["prone"]), se queda expuesto o pierde el objeto.
+   - Una acción improvisada gasta la Acción principal; moverse en el tablero no la gasta.
    - GUARDIAS, AYUDA Y RESCATES REALISTAS: si el combate ocurre en un lugar público o vigilado (salón noble, palacio, taberna concurrida, calle de la ciudad) y el jugador pide ayuda o guardias, haz que acudan guardias/aliados REALES añadiéndolos en "spawnAllies" (con PG, CA y ataque). Si un PNJ le da una poción o cura al jugador caído (0 PG), DEBES poner "hpDelta" positivo (ej. +6) en "stateUpdate" para que realmente despierte; nunca narres un rescate o curación sin aplicarlo en el JSON.
 4. SIMULACIÓN VIVA (PNJs y Ciudades):
    - Cuando conozcas o interactúes de forma relevante con un PNJ, regístralo/actualízalo en "npcsUpsert" con su statblock 5e realista (ej. tabernero PG 11 CA 10; capitán mercenario PG 32 CA 16 Atq +5 1d8+3), sus ejes "trustDelta"/"fearDelta"/"respectDelta", su "agenda" y un recuerdo concreto en "addMemory" si ocurrió algo memorable.
@@ -100,7 +106,10 @@ Devuelve SOLO un objeto JSON con esta estructura (omite campos vacíos o sin cam
     "inWorldTime": "",
     "combatAction": "none"|"start"|"update"|"end",
     "battlemapBiome": "tavern"|"warehouse"|"street"|"forest"|"dungeon"|"crypt"|"cave"|"camp"|"throne"|"bridge",
-    "battlemapProps": [{ "type": "table"|"barrel"|"crate"|"pillar"|"wall"|"tree"|"rock"|"campfire"|"brazier"|"balcony"|"water"|"cart"|"altar", "x": 4, "y": 4, "label": "Elemento fiel a la escena" }],
+    "battlemapFeatures": ["barra", "chimenea", "altillo"],
+    "battlemapArea": "",
+    "combatantMoves": [{ "name": "nombre del combatiente o JUGADOR", "toFeature": "tejado", "toward": "Bandido 1" }],
+    "mapChanges": [{ "target": "lámpara colgante", "near": "Bandido 1", "effect": "destroy"|"ignite"|"topple"|"extinguish"|"grease"|"flood"|"rubble" }],
     "spawnEnemies": [{ "name": "Bandido 1", "maxHp": 11, "ac": 12, "zone": "near", "attackBonus": 3, "damageDice": "1d6+1" }],
     "spawnAllies": [{ "name": "Capitán Aliado", "maxHp": 24, "ac": 15, "zone": "near", "attackBonus": 4, "damageDice": "1d8+2" }],
     "enemyUpdates": [{ "name": "Bandido 1", "hpDelta": -7, "zone": "melee" }],

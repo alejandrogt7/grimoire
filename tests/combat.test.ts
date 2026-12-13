@@ -15,11 +15,11 @@ import {
 import {
   evaluateLineOfSightAndCover,
   findGridPath,
-  generateProceduralBattlemap,
+  makeProp,
   inferBiomeFromLocation,
   tileDistanceFt,
 } from "../src/lib/battlemap";
-import { Character, Combatant, CombatState } from "../src/types/game";
+import { BattlemapState, Character, Combatant, CombatState } from "../src/types/game";
 
 function makeRogue(): Character {
   return {
@@ -206,9 +206,14 @@ test("5ft Tactical Battlemap enforces exact movement feet, pathfinding, weapon r
   assert.equal(inferBiomeFromLocation("Taberna del Yunque Partido"), "tavern");
 
   const rogue = makeRogue();
-  const map = generateProceduralBattlemap("Mazmorra de pruebas", "dungeon", [
-    { type: "pillar", x: 5, y: 5 },
-  ]);
+  // Hand-built open room (no terrain layer) with a single pillar, to test the movement and cover rules
+  const map: BattlemapState = {
+    biome: "dungeon",
+    cols: 12,
+    rows: 10,
+    tileSizeFt: 5,
+    props: [makeProp("pillar", 5, 5, { id: "pillar-test" })],
+  };
   const combat: CombatState = {
     active: true,
     phase: "player_turn",

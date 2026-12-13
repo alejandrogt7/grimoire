@@ -24,6 +24,7 @@ import {
   User,
   Volume2,
   VolumeX,
+  X,
 } from "lucide-react";
 import { ambientAudio, detectAmbientScene } from "@/lib/ambientAudio";
 import { sfxAudio } from "@/lib/sfxAudio";
@@ -899,6 +900,199 @@ export function TabletopView({
     )
   );
   const inCombat = bundle.campaign.combatState.active;
+  const boardMode = inCombat && combatViewMode === "board";
+  const lastNarration = (() => {
+    const last = [...bundle.messages].reverse().find((m) => m.role === "assistant");
+    return last ? last.content.replace(/[*_#>]+/g, "").replace(/\s+/g, " ").trim() : "";
+  })();
+  const pendingDeathSave =
+    bundle.character.currentHp === 0 &&
+    !bundle.character.deathSaves?.stabilized &&
+    (bundle.character.deathSaves?.failures ?? 0) < 3;
+
+  const rollPromptsNode = (
+    <>
+    {/* Death Saving Throw Banner at 0 HP */}
+    {bundle.character.currentHp === 0 &&
+      !bundle.character.deathSaves?.stabilized &&
+      (bundle.character.deathSaves?.failures ?? 0) < 3 && (
+        <div className="mx-auto mb-3 flex w-full max-w-3xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-500/60 bg-gradient-to-r from-[#2c0a12]/95 to-[#1a0b12]/95 px-5 py-3.5 shadow-xl backdrop-blur-md">
+          <div>
+            <div className="font-display text-sm font-bold text-rose-200">
+              ¡Inconsciente (0 PG) — Salvación contra Muerte!
+            </div>
+            <div className="mt-1 flex items-center gap-3 text-xs text-stone-300">
+              <span>
+                Éxitos:{" "}
+                <strong className="text-emerald-300">
+                  {bundle.character.deathSaves?.successes ?? 0}/3
+                </strong>
+              </span>
+              <span>
+                Fallos:{" "}
+                <strong className="text-rose-400">
+                  {bundle.character.deathSaves?.failures ?? 0}/3
+                </strong>
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={busy || rolling}
+            onClick={handleDeathSave}
+            className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-500 disabled:opacity-50 cursor-pointer"
+          >
+            <Dices className="h-4 w-4" /> Tirar Salvación (CD 10)
+          </button>
+        </div>
+      )}
+
+    {/* Pending Roll Card */}
+    {bundle.campaign.pendingRoll && !rolling && (
+      <div className="mx-auto w-full max-w-3xl">
+        <PendingRollCard
+          pendingRoll={bundle.campaign.pendingRoll}
+          character={bundle.character}
+          rolling={rolling}
+          onRoll={handleResolvePendingRoll}
+          onCancel={() => patchCampaign({ action: "clear_pending_roll" })}
+        />
+      </div>
+    )}
+
+    {/* Error Banner */}
+    {error && (
+      <div className="mx-auto mb-2 flex w-full max-w-3xl items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-950/60 px-4 py-2.5 text-xs text-rose-200 backdrop-blur-md">
+        <span>{error}</span>
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          className="shrink-0 rounded-md bg-rose-500/25 px-2.5 py-1 font-semibold text-rose-100 hover:bg-rose-500/35 cursor-pointer"
+        >
+          Ajustes IA
+        </button>
+      </div>
+    )}
+    </>
+  );
+
+  const composerNode = (
+    <div className="mx-auto max-w-3xl space-y-2">
+      {/* Optional Collapsible 3D Dice Tray (kept hidden by default for a clean screen!) */}
+      {showDiceBar && (
+        <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-amber-500/20 bg-black/35 px-3 py-1.5 animate-fade-in">
+          <span className="mr-1 text-[10px] font-semibold uppercase tracking-wider text-[#e6be72]">
+            Dados 3D:
+          </span>
+          {([4, 6, 8, 10, 12, 20, 100] as DieSides[]).map((sides) => (
+            <button
+              key={sides}
+              type="button"
+              disabled={busy || rolling}
+              onClick={() =>
+                handleManualRoll({
+                  kind: "damage",
+                  formula: `1d${sides}`,
+                  label: `Tirada libre d${sides}`,
+                  sidesHint: sides,
+                })
+              }
+              className="brass-pill rounded-md px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#f4d48c] hover:brightness-115 disabled:opacity-40 cursor-pointer"
+            >
+              d{sides}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Slash Meta-Command Hint Bar */}
+      {input.startsWith("/") && (
+        <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-indigo-400/35 bg-indigo-950/40 px-3 py-2 text-[11px] text-indigo-100 backdrop-blur-md">
+          <span className="font-semibold text-indigo-300">Meta-comandos:</span>
+          <button
+            type="button"
+            onClick={() => setInput("/ooc ")}
+            className="rounded bg-indigo-500/25 px-2 py-0.5 font-mono hover:bg-indigo-500/40 cursor-pointer"
+          >
+            /ooc &lt;hablar al DM&gt;
+          </button>
+          <button
+            type="button"
+            onClick={() => setInput("/roll 2d6+3")}
+            className="rounded bg-indigo-500/25 px-2 py-0.5 font-mono hover:bg-indigo-500/40 cursor-pointer"
+          >
+            /roll &lt;fórmula 3D&gt;
+          </button>
+          <button
+            type="button"
+            onClick={() => setInput("/nota ")}
+            className="rounded bg-indigo-500/25 px-2 py-0.5 font-mono hover:bg-indigo-500/40 cursor-pointer"
+          >
+            /nota &lt;directriz DM&gt;
+          </button>
+        </div>
+      )}
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          sendAction();
+        }}
+        className="flex items-end gap-2"
+      >
+        <button
+          type="button"
+          onClick={() => setShowDiceBar((v) => !v)}
+          title="Mostrar / ocultar dados 3D libres (d4–d100)"
+          className={`flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-xl border transition cursor-pointer ${
+            showDiceBar
+              ? "border-amber-400/60 bg-amber-500/20 text-[#f4d48c]"
+              : "border-amber-500/20 bg-black/40 text-stone-400 hover:border-amber-400/50 hover:text-amber-200"
+          }`}
+        >
+          <Dices className="h-5 w-5" />
+        </button>
+        <LoreHighlightTextarea
+          rows={2}
+          lore={loreIndex}
+          wrapperClassName="flex-1 min-w-0"
+          boxClassName="rounded-2xl px-4 py-2.5 text-sm leading-relaxed"
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              sendAction();
+            }
+          }}
+          disabled={busy || rolling || Boolean(bundle.campaign.pendingRoll)}
+          placeholder={
+            bundle.campaign.pendingRoll
+              ? "Lanza el dado 3D pendiente arriba para continuar..."
+              : inCombat
+                ? normalizeEconomy(bundle.campaign.combatState.actionEconomy).actionUsed
+                  ? "Acción gastada · Habla o provoca gratis, usa Bonus/Mov, o pulsa Terminar Turno"
+                  : "Habla gratis en combate o describe una maniobra creativa (usa tu Acción)..."
+                : "¿Qué haces? (Enter para actuar · /ooc, /roll, /nota · Ctrl+K Compendio)"
+          }
+          className="resize-none border border-amber-500/25 bg-black/50 placeholder:text-stone-500 focus:border-[#e6be72] focus:outline-none disabled:opacity-50"
+        />
+        <button
+          type="submit"
+          disabled={
+            busy ||
+            rolling ||
+            !input.trim() ||
+            Boolean(bundle.campaign.pendingRoll)
+          }
+          className="brass-button inline-flex h-[48px] items-center gap-1.5 rounded-2xl px-5 text-sm font-bold disabled:opacity-40 cursor-pointer"
+        >
+          <Send className="h-4 w-4" />
+          <span className="hidden sm:inline">Actuar</span>
+        </button>
+      </form>
+    </div>
+  );
 
   return (
     <div className="flex h-screen flex-col overflow-hidden">
@@ -1143,7 +1337,7 @@ export function TabletopView({
         className={`grid flex-1 overflow-hidden ${
           inCombat && combatViewMode === "board"
             ? combatChatOpen
-              ? "lg:grid-cols-[1fr_390px]"
+              ? "lg:grid-cols-[minmax(0,1fr)_400px] xl:grid-cols-[minmax(0,1fr)_440px]"
               : "grid-cols-1"
             : "grid-cols-1"
         }`}
@@ -1210,11 +1404,38 @@ export function TabletopView({
                   runCombatAction({ type: "toggle_surface", x, y, surfaceType })
                 }
               />
+
+              {/* Rolls the DM asks for and death saves float over the board, never hidden */}
+              {((bundle.campaign.pendingRoll && !rolling) || pendingDeathSave || error) && (
+                <div className="pointer-events-none absolute inset-x-0 bottom-12 z-30 flex justify-center px-4">
+                  <div className="pointer-events-auto w-full max-w-2xl drop-shadow-2xl">{rollPromptsNode}</div>
+                </div>
+              )}
             </div>
 
-            {/* BG3-Style Tactical Action Bar pinned cleanly beneath the 2D board */}
+            {/* Command console under the board: last narration, actions and the improvisation box */}
+            <div className="shrink-0 border-t border-amber-500/20 bg-black/60 backdrop-blur-xl">
+              {!combatChatOpen && (busy || rolling || lastNarration) && (
+                <button
+                  type="button"
+                  onClick={() => setCombatChatOpen(true)}
+                  title="Abrir la crónica completa"
+                  className="flex w-full items-start gap-2 border-b border-amber-500/10 px-4 py-2 text-left text-xs text-stone-300 hover:bg-white/5 cursor-pointer"
+                >
+                  {busy || rolling ? (
+                    <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-[#e6be72]" />
+                  ) : (
+                    <BookOpen className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#e6be72]" />
+                  )}
+                  <span className="line-clamp-2 font-prose leading-relaxed">
+                    {busy || rolling
+                      ? visibleStreamingProse || phaseLabel || "El DM está narrando..."
+                      : lastNarration}
+                  </span>
+                </button>
+              )}
             {!bundle.campaign.pendingRoll && (
-              <div className="shrink-0 border-t border-amber-500/20 bg-black/55 px-3 pt-2.5 backdrop-blur-xl">
+              <div className="px-3 pt-2.5">
                 <CombatActionDock
                   combat={bundle.campaign.combatState}
                   character={bundle.character}
@@ -1244,6 +1465,8 @@ export function TabletopView({
                 />
               </div>
             )}
+              <div className="px-3 pb-3 pt-1.5">{composerNode}</div>
+            </div>
           </section>
         )}
 
@@ -1255,8 +1478,23 @@ export function TabletopView({
           )}
 
           {/* Chronicle Messages */}
-          <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-10">
-            <div className="mx-auto max-w-3xl space-y-5">
+          {boardMode && (
+            <div className="flex shrink-0 items-center justify-between border-b border-amber-500/15 bg-black/30 px-4 py-2">
+              <span className="flex items-center gap-1.5 font-display text-[11px] font-semibold uppercase tracking-[0.14em] text-[#e6be72]">
+                <BookOpen className="h-3.5 w-3.5" /> Crónica del combate
+              </span>
+              <button
+                type="button"
+                onClick={() => setCombatChatOpen(false)}
+                title="Ocultar crónica (el cuadro de acciones sigue bajo el tablero)"
+                className="rounded-md p-1 text-stone-400 hover:bg-white/10 hover:text-white cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+          <div className={`flex-1 overflow-y-auto ${boardMode ? "chronicle-compact px-3 py-4" : "px-4 py-6 sm:px-10"}`}>
+            <div className={`mx-auto max-w-3xl ${boardMode ? "space-y-3" : "space-y-5"}`}>
               {bundle.messages.map((msg) => {
                 if (msg.role === "user") {
                   return (
@@ -1404,69 +1642,10 @@ export function TabletopView({
             </div>
           </div>
 
-          {/* Death Saving Throw Banner at 0 HP */}
-          {bundle.character.currentHp === 0 &&
-            !bundle.character.deathSaves?.stabilized &&
-            (bundle.character.deathSaves?.failures ?? 0) < 3 && (
-              <div className="mx-auto mb-3 flex w-full max-w-3xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-500/60 bg-gradient-to-r from-[#2c0a12]/95 to-[#1a0b12]/95 px-5 py-3.5 shadow-xl backdrop-blur-md">
-                <div>
-                  <div className="font-display text-sm font-bold text-rose-200">
-                    ¡Inconsciente (0 PG) — Salvación contra Muerte!
-                  </div>
-                  <div className="mt-1 flex items-center gap-3 text-xs text-stone-300">
-                    <span>
-                      Éxitos:{" "}
-                      <strong className="text-emerald-300">
-                        {bundle.character.deathSaves?.successes ?? 0}/3
-                      </strong>
-                    </span>
-                    <span>
-                      Fallos:{" "}
-                      <strong className="text-rose-400">
-                        {bundle.character.deathSaves?.failures ?? 0}/3
-                      </strong>
-                    </span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  disabled={busy || rolling}
-                  onClick={handleDeathSave}
-                  className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-500 disabled:opacity-50 cursor-pointer"
-                >
-                  <Dices className="h-4 w-4" /> Tirar Salvación (CD 10)
-                </button>
-              </div>
-            )}
-
-          {/* Pending Roll Card */}
-          {bundle.campaign.pendingRoll && !rolling && (
-            <div className="mx-auto w-full max-w-3xl">
-              <PendingRollCard
-                pendingRoll={bundle.campaign.pendingRoll}
-                character={bundle.character}
-                rolling={rolling}
-                onRoll={handleResolvePendingRoll}
-                onCancel={() => patchCampaign({ action: "clear_pending_roll" })}
-              />
-            </div>
-          )}
-
-          {/* Error Banner */}
-          {error && (
-            <div className="mx-auto mb-2 flex w-full max-w-3xl items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-950/60 px-4 py-2.5 text-xs text-rose-200 backdrop-blur-md">
-              <span>{error}</span>
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                className="shrink-0 rounded-md bg-rose-500/25 px-2.5 py-1 font-semibold text-rose-100 hover:bg-rose-500/35 cursor-pointer"
-              >
-                Ajustes IA
-              </button>
-            </div>
-          )}
+          {!boardMode && rollPromptsNode}
 
           {/* Clean Liquid-Glass Floating Action Composer */}
+          {!boardMode && (
           <div className="shrink-0 border-t border-amber-500/15 bg-black/35 px-4 py-3 backdrop-blur-xl">
             {inCombat && combatViewMode === "chronicle" && !bundle.campaign.pendingRoll && (
               <CombatActionDock
@@ -1500,122 +1679,9 @@ export function TabletopView({
               />
             )}
 
-            <div className="mx-auto max-w-3xl space-y-2">
-              {/* Optional Collapsible 3D Dice Tray (kept hidden by default for a clean screen!) */}
-              {showDiceBar && (
-                <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-amber-500/20 bg-black/35 px-3 py-1.5 animate-fade-in">
-                  <span className="mr-1 text-[10px] font-semibold uppercase tracking-wider text-[#e6be72]">
-                    Dados 3D:
-                  </span>
-                  {([4, 6, 8, 10, 12, 20, 100] as DieSides[]).map((sides) => (
-                    <button
-                      key={sides}
-                      type="button"
-                      disabled={busy || rolling}
-                      onClick={() =>
-                        handleManualRoll({
-                          kind: "damage",
-                          formula: `1d${sides}`,
-                          label: `Tirada libre d${sides}`,
-                          sidesHint: sides,
-                        })
-                      }
-                      className="brass-pill rounded-md px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#f4d48c] hover:brightness-115 disabled:opacity-40 cursor-pointer"
-                    >
-                      d{sides}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {/* Slash Meta-Command Hint Bar */}
-              {input.startsWith("/") && (
-                <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-indigo-400/35 bg-indigo-950/40 px-3 py-2 text-[11px] text-indigo-100 backdrop-blur-md">
-                  <span className="font-semibold text-indigo-300">Meta-comandos:</span>
-                  <button
-                    type="button"
-                    onClick={() => setInput("/ooc ")}
-                    className="rounded bg-indigo-500/25 px-2 py-0.5 font-mono hover:bg-indigo-500/40 cursor-pointer"
-                  >
-                    /ooc &lt;hablar al DM&gt;
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setInput("/roll 2d6+3")}
-                    className="rounded bg-indigo-500/25 px-2 py-0.5 font-mono hover:bg-indigo-500/40 cursor-pointer"
-                  >
-                    /roll &lt;fórmula 3D&gt;
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setInput("/nota ")}
-                    className="rounded bg-indigo-500/25 px-2 py-0.5 font-mono hover:bg-indigo-500/40 cursor-pointer"
-                  >
-                    /nota &lt;directriz DM&gt;
-                  </button>
-                </div>
-              )}
-
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  sendAction();
-                }}
-                className="flex items-end gap-2"
-              >
-                <button
-                  type="button"
-                  onClick={() => setShowDiceBar((v) => !v)}
-                  title="Mostrar / ocultar dados 3D libres (d4–d100)"
-                  className={`flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-xl border transition cursor-pointer ${
-                    showDiceBar
-                      ? "border-amber-400/60 bg-amber-500/20 text-[#f4d48c]"
-                      : "border-amber-500/20 bg-black/40 text-stone-400 hover:border-amber-400/50 hover:text-amber-200"
-                  }`}
-                >
-                  <Dices className="h-5 w-5" />
-                </button>
-                <LoreHighlightTextarea
-                  rows={2}
-                  lore={loreIndex}
-                  wrapperClassName="flex-1 min-w-0"
-                  boxClassName="rounded-2xl px-4 py-2.5 text-sm leading-relaxed"
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey) {
-                      e.preventDefault();
-                      sendAction();
-                    }
-                  }}
-                  disabled={busy || rolling || Boolean(bundle.campaign.pendingRoll)}
-                  placeholder={
-                    bundle.campaign.pendingRoll
-                      ? "Lanza el dado 3D pendiente arriba para continuar..."
-                      : inCombat
-                        ? normalizeEconomy(bundle.campaign.combatState.actionEconomy).actionUsed
-                          ? "Acción gastada · Habla o provoca gratis, usa Bonus/Mov, o pulsa Terminar Turno"
-                          : "Habla gratis en combate o describe una maniobra creativa (usa tu Acción)..."
-                        : "¿Qué haces? (Enter para actuar · /ooc, /roll, /nota · Ctrl+K Compendio)"
-                  }
-                  className="resize-none border border-amber-500/25 bg-black/50 placeholder:text-stone-500 focus:border-[#e6be72] focus:outline-none disabled:opacity-50"
-                />
-                <button
-                  type="submit"
-                  disabled={
-                    busy ||
-                    rolling ||
-                    !input.trim() ||
-                    Boolean(bundle.campaign.pendingRoll)
-                  }
-                  className="brass-button inline-flex h-[48px] items-center gap-1.5 rounded-2xl px-5 text-sm font-bold disabled:opacity-40 cursor-pointer"
-                >
-                  <Send className="h-4 w-4" />
-                  <span className="hidden sm:inline">Actuar</span>
-                </button>
-              </form>
-            </div>
+            {composerNode}
           </div>
+          )}
         </main>
         )}
       </div>

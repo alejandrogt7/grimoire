@@ -1,5 +1,6 @@
 import {
   EMPTY_COMBAT,
+  getBattlemapMemory,
   getCampaignBundle,
   saveCharacter,
   saveLocationsBatch,
@@ -14,6 +15,9 @@ import { computeEnemyMorale, normalizeEconomy, startCombatEncounter } from "@/li
 import { isStructuredWorldTime, simulateWorldTick } from "@/lib/simulation";
 import { CampaignBundle, CombatState, ConditionKey } from "@/types/game";
 import { RefereeOutput } from "./refereeSchema";
+import { ensureBattlemapAndPositions, inferBiomeFromLocation } from "@/lib/battlemap";
+import { buildMapKey } from "@/lib/mapgen";
+import { applyCombatantMoves, applyMapChanges } from "@/lib/mapActions";
 
 export const DM_NOTES_HARD_LIMIT = 12000;
 
@@ -100,14 +104,19 @@ export function applyRefereeStateUpdate(
   // 2. Combat state transitions (Single Source of Truth: combatEngine.ts)
   let combatState: CombatState = structuredClone(bundle.campaign.combatState);
   if (update.combatAction === "start") {
+    const fightLocation = update.locationChange?.name || bundle.campaign.currentLocation;
+    const mapBiome = update.battlemapBiome || inferBiomeFromLocation(fightLocation);
     const started = startCombatEncounter({
       character,
       companions: bundle.companions,
       npcs: bundle.npcs,
-      locationName: update.locationChange?.name || bundle.campaign.currentLocation,
+      locationName: fightLocation,
       surprisedSide: update.surprisedSide || "none",
-      battlemapBiome: update.battlemapBiome,
+      battlemapBiome: mapBiome,
       battlemapProps: update.battlemapProps,
+      battlemapFeatures: update.battlemapFeatures,
+      battlemapArea: update.battlemapArea,
+      mapMemory: getBattlemapMemory(campaignId, buildMapKey(fightLocation, mapBiome, update.battlemapArea)),
       allies: update.spawnAllies,
       enemies:
         update.spawnEnemies && update.spawnEnemies.length > 0
@@ -240,6 +249,17 @@ export function applyRefereeStateUpdate(
           }
         }
       }
+    }
+
+    // Improvised tactics: pieces placed on the board by the DM, and the board itself transformed
+    if (update.spawnEnemies?.length || update.spawnAllies?.length || update.combatantMoves?.length || update.mapChanges?.length) {
+      combatState = ensureBattlemapAndPositions(combatState, bundle.campaign.currentLocation);
+    }
+    if (update.combatantMoves?.length) {
+      stateChanges.push(...applyCombatantMoves(combatState, update.combatantMoves));
+    }
+    if (update.mapChanges?.length) {
+      stateChanges.push(...applyMapChanges(combatState, update.mapChanges));
     }
 
     // Mark player's main action used & clear hidden after acting; Round advances strictly on End Turn!

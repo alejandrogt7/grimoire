@@ -112,11 +112,36 @@ export const RefereeResponseSchema = z.object({
               "cart",
               "altar",
             ]),
-            x: z.number().int().min(0).max(11),
-            y: z.number().int().min(0).max(9),
+            // Legacy: coordinates are ignored, only the type is used as a hint of what the place contains
+            x: z.number().default(0),
+            y: z.number().default(0),
             label: z.string().optional(),
           })
         )
+        .optional(),
+      battlemapFeatures: z.array(z.string()).max(16).optional(),
+      battlemapArea: z.string().optional(),
+      combatantMoves: z
+        .array(
+          z.object({
+            name: z.string(),
+            toFeature: z.string().optional(),
+            toward: z.string().optional(),
+            x: z.number().int().optional(),
+            y: z.number().int().optional(),
+          })
+        )
+        .max(8)
+        .optional(),
+      mapChanges: z
+        .array(
+          z.object({
+            target: z.string(),
+            near: z.string().optional(),
+            effect: z.enum(["destroy", "ignite", "topple", "extinguish", "grease", "flood", "rubble"]),
+          })
+        )
+        .max(8)
         .optional(),
       spawnEnemies: z
         .array(
@@ -355,6 +380,11 @@ export function parseRefereeLenient(rawText: string): RefereeOutput | null {
       spawnEnemies: sanitizeUnits(su.spawnEnemies),
       spawnAllies: sanitizeUnits(su.spawnAllies),
       mechanicalSummary: typeof su.mechanicalSummary === "string" ? su.mechanicalSummary : "",
+      battlemapFeatures: Array.isArray(su.battlemapFeatures)
+        ? su.battlemapFeatures.filter((f): f is string => typeof f === "string").slice(0, 16)
+        : undefined,
+      combatantMoves: RefereeResponseSchema.shape.stateUpdate.unwrap().shape.combatantMoves.safeParse(su.combatantMoves).data,
+      mapChanges: RefereeResponseSchema.shape.stateUpdate.unwrap().shape.mapChanges.safeParse(su.mapChanges).data,
       hpDelta: typeof su.hpDelta === "number" ? Math.round(su.hpDelta) : undefined,
       goldDelta: typeof su.goldDelta === "number" ? Math.round(su.goldDelta) : undefined,
       xpDelta: typeof su.xpDelta === "number" ? Math.round(su.xpDelta) : undefined,
@@ -416,6 +446,10 @@ export const REFEREE_JSON_SCHEMA: Record<string, unknown> = {
         surprisedSide: { type: "string", enum: ["none", "enemies", "player"] },
         battlemapBiome: str,
         battlemapProps: looseObjectArray,
+        battlemapFeatures: { type: "array", items: str },
+        battlemapArea: str,
+        combatantMoves: looseObjectArray,
+        mapChanges: looseObjectArray,
         spawnEnemies: looseObjectArray,
         spawnAllies: looseObjectArray,
         enemyUpdates: looseObjectArray,

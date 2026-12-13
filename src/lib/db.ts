@@ -19,8 +19,10 @@ import {
   QuestRecord,
   SettlementRumor,
   ThreatClock,
+  BattlemapMemory,
 } from "@/types/game";
 import { extractMemoryKeywords } from "./memory";
+import { extractMapMemory } from "./mapgen";
 
 const DATA_DIR = path.join(process.cwd(), "data");
 const DB_PATH = path.join(DATA_DIR, "grimoire.db");
@@ -191,6 +193,15 @@ function initDb(): DatabaseSync {
     );
 
     CREATE INDEX IF NOT EXISTS idx_snapshots_campaign ON snapshots(campaign_id, created_at);
+
+    CREATE TABLE IF NOT EXISTS battlemap_memory (
+      campaign_id TEXT NOT NULL,
+      map_key TEXT NOT NULL,
+      data_json TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (campaign_id, map_key),
+      FOREIGN KEY (campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE
+    );
   `);
 
   // Optional SQLite FTS5 index for instant long-term chronicle memory search
@@ -581,6 +592,31 @@ export function deleteCampaign(campaignId: string): void {
   db.prepare("DELETE FROM campaigns WHERE id = ?").run(campaignId);
 }
 
+/** What a place remembers from earlier fights (destroyed props, scorch marks, blood). */
+export function getBattlemapMemory(campaignId: string, mapKey: string): BattlemapMemory | null {
+  const row = getDb()
+    .prepare("SELECT data_json FROM battlemap_memory WHERE campaign_id = ? AND map_key = ?")
+    .get(campaignId, mapKey) as { data_json: string } | undefined;
+  if (!row) return null;
+  try {
+    return JSON.parse(row.data_json) as BattlemapMemory;
+  } catch {
+    return null;
+  }
+}
+
+function rememberBattlemap(campaignId: string, combat: CombatState): void {
+  const map = combat.battlemap;
+  if (!combat.active || !map?.mapKey) return;
+  const memory = extractMapMemory(map, getBattlemapMemory(campaignId, map.mapKey));
+  getDb()
+    .prepare(
+      `INSERT INTO battlemap_memory (campaign_id, map_key, data_json, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(campaign_id, map_key) DO UPDATE SET data_json = excluded.data_json, updated_at = excluded.updated_at`
+    )
+    .run(campaignId, map.mapKey, JSON.stringify(memory), new Date().toISOString());
+}
+
 export function updateCampaign(
   campaignId: string,
   patch: Partial<{
@@ -601,6 +637,8 @@ export function updateCampaign(
     .prepare("SELECT * FROM campaigns WHERE id = ?")
     .get(campaignId) as Record<string, unknown> | undefined;
   if (!current) return;
+
+  if (patch.combatState) rememberBattlemap(campaignId, patch.combatState);
 
   const now = new Date().toISOString();
   db.prepare(

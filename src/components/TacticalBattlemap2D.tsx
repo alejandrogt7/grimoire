@@ -45,6 +45,21 @@ import {
   CombatState,
   Spell,
 } from "@/types/game";
+import {
+  drawExtraProp,
+  drawLighting,
+  drawScorch,
+  renderTerrainOffscreen,
+  terrainCacheKey,
+  TILE_PX,
+} from "./battlemapPainter";
+import {
+  blocksSightAt,
+  propTags,
+  TAG_LABELS,
+  terrainInfoAt,
+  unitElevationAt,
+} from "@/lib/battlemapCore";
 
 export interface BoardVfxEvent {
   id: string;
@@ -93,7 +108,6 @@ type EditorBrush =
   | { kind: "prop"; propType: BattlemapPropType }
   | { kind: "surface"; surfaceType: BattlemapSurfaceType };
 
-const TILE_PX = 76;
 
 const PROP_PALETTE: Array<{ type: BattlemapPropType; label: string; icon: string }> = [
   { type: "wall", label: "Muro", icon: "🧱" },
@@ -109,6 +123,18 @@ const PROP_PALETTE: Array<{ type: BattlemapPropType; label: string; icon: string
   { type: "balcony", label: "Altillo", icon: "🪜" },
   { type: "cart", label: "Carreta", icon: "🛒" },
   { type: "altar", label: "Altar", icon: "⛪" },
+  { type: "counter", label: "Barra", icon: "🍺" },
+  { type: "chandelier", label: "Lámpara", icon: "🕯️" },
+  { type: "shelf", label: "Estantería", icon: "📚" },
+  { type: "statue", label: "Estatua", icon: "🗿" },
+  { type: "sarcophagus", label: "Sarcófago", icon: "⚰️" },
+  { type: "tent", label: "Tienda", icon: "⛺" },
+  { type: "stall", label: "Puesto", icon: "🏪" },
+  { type: "bush", label: "Matorral", icon: "🌿" },
+  { type: "haystack", label: "Heno", icon: "🌾" },
+  { type: "ladder", label: "Escalera", icon: "🪜" },
+  { type: "log", label: "Tronco", icon: "🪵" },
+  { type: "well", label: "Pozo", icon: "⛲" },
 ];
 
 const SURFACE_PALETTE: Array<{ type: BattlemapSurfaceType; label: string; icon: string }> = [
@@ -1088,11 +1114,13 @@ export function TacticalBattlemap2D({
           ctx.stroke();
         }
       } else {
-        const floorKey = `${map.biome}_${map.cols}_${map.rows}`;
+        const floorKey = map.terrain ? terrainCacheKey(map) : `${map.biome}_${map.cols}_${map.rows}`;
         if (!floorCacheRef.current || floorCacheRef.current.key !== floorKey) {
           floorCacheRef.current = {
             key: floorKey,
-            canvas: renderBiomeFloorOffscreen(map.biome, map.cols, map.rows),
+            canvas: map.terrain
+              ? renderTerrainOffscreen(map)
+              : renderBiomeFloorOffscreen(map.biome, map.cols, map.rows),
           };
         }
         ctx.drawImage(floorCacheRef.current.canvas, 0, 0);
@@ -1100,7 +1128,8 @@ export function TacticalBattlemap2D({
 
       // 2. INTERACTIVE SURFACES LAYER (Fire, Grease, Water, Difficult, Blood)
       for (const s of map.surfaces || []) {
-        drawSurfaceTile(ctx, s.type, s.x, s.y, timeSec);
+        if (s.type === "scorch") drawScorch(ctx, s.x, s.y);
+        else drawSurfaceTile(ctx, s.type, s.x, s.y, timeSec);
       }
 
       // 3. REACHABLE MOVEMENT TILES (BG3 crisp translucent cyan tint; amber/rose if provokes AoO!)
@@ -1148,38 +1177,21 @@ export function TacticalBattlemap2D({
 
       // 5. TOP-DOWN ILLUSTRATED PROPS LAYER
       for (const prop of map.props) {
-        drawTopDownProp(ctx, prop, timeSec);
+        if (!drawExtraProp(ctx, prop, timeSec, map)) drawTopDownProp(ctx, prop, timeSec);
       }
 
-      // 6. DYNAMIC WARM LIGHTS (Campfires & Braziers radial glow)
-      ctx.save();
-      ctx.globalCompositeOperation = "lighter";
-      for (const prop of map.props) {
-        if (prop.type === "campfire" || prop.type === "brazier") {
-          const lx = prop.x * TILE_PX + TILE_PX / 2;
-          const ly = prop.y * TILE_PX + TILE_PX / 2;
-          const flick = Math.sin(timeSec * 8 + prop.x * 2) * 10;
-          const lg = ctx.createRadialGradient(lx, ly, 8, lx, ly, TILE_PX * 2.4 + flick);
-          lg.addColorStop(0, "rgba(255, 168, 64, 0.28)");
-          lg.addColorStop(0.5, "rgba(245, 120, 35, 0.11)");
-          lg.addColorStop(1, "rgba(245, 120, 35, 0)");
-          ctx.fillStyle = lg;
-          ctx.beginPath();
-          ctx.arc(lx, ly, TILE_PX * 2.4 + flick, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-      ctx.restore();
+      // 6. LIGHTING: flames glow, dark places stay dark except around lights and the heroes
+      drawLighting(ctx, map, cbt.combatants, timeSec);
 
       // 6B. DYNAMIC 2D LINE-OF-SIGHT FOG OF WAR (Walls, Pillars, Trees cast real tactical shadows!)
       if (st.fogEnabled && st.playerUnit && st.effectiveMode !== "editor") {
         const px = st.playerUnit.x ?? 0;
         const py = st.playerUnit.y ?? 0;
-        const opaqueSet = new Set(
-          map.props
-            .filter((p) => p.type === "wall" || p.type === "pillar" || p.type === "tree")
-            .map((p) => `${p.x},${p.y}`)
-        );
+        const viewerElev = unitElevationAt(map, px, py);
+        const opaqueSet = new Set<string>();
+        for (let oy = 0; oy < map.rows; oy++)
+          for (let ox = 0; ox < map.cols; ox++)
+            if (blocksSightAt(map, ox, oy, viewerElev)) opaqueSet.add(`${ox},${oy}`);
         if (opaqueSet.size > 0) {
           ctx.save();
           ctx.fillStyle = "rgba(6, 5, 11, 0.56)";
@@ -1417,10 +1429,11 @@ export function TacticalBattlemap2D({
           ctx.stroke();
         }
 
-        // Token drop shadow
-        ctx.fillStyle = "rgba(0,0,0,0.62)";
+        // Token drop shadow (longer and softer the higher the unit stands)
+        const unitElev = unit.elevation ?? 0;
+        ctx.fillStyle = unitElev > 0 ? "rgba(0,0,0,0.42)" : "rgba(0,0,0,0.62)";
         ctx.beginPath();
-        ctx.arc(cx + 3, cy + 5, tokenR + 1, 0, Math.PI * 2);
+        ctx.arc(cx + 3 + unitElev * 6, cy + 5 + unitElev * 9, tokenR + 1 + unitElev * 2, 0, Math.PI * 2);
         ctx.fill();
 
         // Token base medallion fill
@@ -1476,6 +1489,22 @@ export function TacticalBattlemap2D({
         ctx.strokeStyle = dead ? "#57534e" : factionColors.ring;
         ctx.lineWidth = dead ? 2 : 3.5;
         ctx.stroke();
+
+        // Height badge (bottom-left)
+        if (!dead && unitElev > 0) {
+          ctx.fillStyle = "#141118";
+          ctx.beginPath();
+          ctx.roundRect(cx - tokenR - 6, cy + tokenR - 13, 30, 15, 5);
+          ctx.fill();
+          ctx.strokeStyle = "rgba(125,211,252,0.85)";
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+          ctx.fillStyle = "#bae6fd";
+          ctx.font = "bold 9px ui-monospace, monospace";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(`▲${unitElev * 10}`, cx - tokenR + 9, cy + tokenR - 5.5);
+        }
 
         // Radial HP Arc around the outer rim (living units)
         if (!dead) {
@@ -1798,6 +1827,8 @@ export function TacticalBattlemap2D({
   const hoveredProp = hoveredTile
     ? battlemap.props.find((p) => p.x === hoveredTile.x && p.y === hoveredTile.y)
     : undefined;
+  const hoveredTerrain = hoveredTile ? terrainInfoAt(battlemap, hoveredTile.x, hoveredTile.y) : null;
+  const hoveredHeight = hoveredTile ? unitElevationAt(battlemap, hoveredTile.x, hoveredTile.y) : 0;
   const hoveredDistFt =
     hoveredTile && playerUnit
       ? tileDistanceFt({ x: playerUnit.x ?? 0, y: playerUnit.y ?? 0 }, hoveredTile)
@@ -2060,11 +2091,31 @@ export function TacticalBattlemap2D({
           </div>
         ) : hoveredProp ? (
           <div className="liquid-glass flex items-center gap-2 rounded-xl border-white/15 px-3 py-1.5 text-xs text-stone-200">
-            <span>{hoveredProp.label || hoveredProp.type}</span>
+            <span>{(hoveredProp.label || hoveredProp.type).replace(/\s*\([^)]*\)\s*$/, "")}</span>
             {hoveredProp.cover !== "none" && (
               <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] text-amber-200">
                 {hoveredProp.cover === "three_quarters" ? "Cobertura ¾ (+5 CA)" : "Cobertura ½ (+2 CA)"}
               </span>
+            )}
+            {propTags(hoveredProp).filter((t) => t !== "fire_source").map((t) => (
+              <span key={t} className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] text-sky-200">
+                {TAG_LABELS[t]}
+              </span>
+            ))}
+          </div>
+        ) : hoveredTerrain && (hoveredTerrain.difficult || hoveredHeight > 0 || !hoveredTerrain.walkable) && !hoveredPath?.provokesAoO ? (
+          <div className="liquid-glass flex items-center gap-2 rounded-xl border-white/15 px-3 py-1.5 text-xs text-stone-200">
+            <span>{hoveredTerrain.label}</span>
+            {hoveredHeight > 0 && (
+              <span className="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] text-sky-200">
+                Altura {hoveredHeight * 10} pies · +2 al atacar desde arriba
+              </span>
+            )}
+            {hoveredTerrain.difficult && (
+              <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-200">Terreno difícil (×2 movimiento)</span>
+            )}
+            {!hoveredTerrain.walkable && (
+              <span className="text-[10px] text-stone-400">Describe en el chat cómo superarlo</span>
             )}
           </div>
         ) : hoveredPath?.provokesAoO ? (

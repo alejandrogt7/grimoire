@@ -232,3 +232,13 @@ body {
   .roll-panel-in, .roll-number-pop, .roll-verdict-stamp, .roll-number-crit, .roll-shake,
   .lore-card-top, .lore-card-bottom { animation: none !important; }
 }
+
+/* Side chronicle next to the combat board: same content, tighter rhythm */
+.chronicle-compact article {
+  padding: 0.95rem 1.1rem;
+  border-radius: 1.25rem;
+}
+.chronicle-compact article .font-prose {
+  font-size: 14.5px;
+  line-height: 1.7;
+}

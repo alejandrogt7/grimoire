@@ -13,11 +13,15 @@ import {
   RollResult,
   Spell,
   TerrainFeature,
+  BattlemapMemory,
 } from "@/types/game";
 import {
   ensureBattlemapAndPositions,
   evaluateLineOfSightAndCover,
+  isRangedCombatant,
+  refreshUnitElevation,
   findGridPath,
+  findNearestOpenTile,
   generateProceduralBattlemap,
   getWeaponRangeInfo,
   isTileBlocked,
@@ -25,6 +29,7 @@ import {
   TILE_SIZE_FT,
   tileDistanceFt,
 } from "./battlemap";
+import { groundElevationAt, terrainAt, terrainInfoAt } from "./battlemapCore";
 import {
   getSpellAffectedTiles,
   inferSpellTacticalMeta,
@@ -167,10 +172,11 @@ export function classifyCombatChatIntent(text: string): "dialogue" | "mechanical
   if (physicalVerbs.test(trimmed)) return "mechanical";
 
   const speechHints =
-    /^["«“¡¿]|(\b(digo|grito|susurro|respondo|pregunto|insulto|provoco|hablo|exijo|río|rio|sonrío|sonrio|miro|observo|amenazo con la voz|le advierto)\b)/i;
-  if (speechHints.test(trimmed) || trimmed.length <= 75) {
+    /^["«“¡¿—–-]|\?$|(\b(digo|grito|susurro|respondo|pregunto|insulto|provoco|hablo|exijo|río|rio|sonrío|sonrio|miro|observo|amenazo con la voz|le advierto|me burlo|maldigo|rezo en voz)\b)/i;
+  if (speechHints.test(trimmed)) {
     return "dialogue";
   }
+  // Anything else is a deed: improvised stunts ("me subo al tejado y le caigo encima") must reach the Referee
   return "mechanical";
 }
 
@@ -203,6 +209,12 @@ export function startCombatEncounter(params: {
     y: number;
     label?: string;
   }>;
+  /** What the place contains, in plain words ("barra", "altillo", "tejados"…). */
+  battlemapFeatures?: string[];
+  /** Which part of the place the fight happens in ("patio", "cripta inferior"…). */
+  battlemapArea?: string;
+  /** What this place remembers from earlier fights. */
+  mapMemory?: BattlemapMemory | null;
   allies?: Array<{
     name: string;
     maxHp: number;
@@ -327,7 +339,8 @@ export function startCombatEncounter(params: {
   const battlemap = generateProceduralBattlemap(
     params.locationName,
     params.battlemapBiome,
-    params.battlemapProps
+    params.battlemapProps,
+    { features: params.battlemapFeatures, area: params.battlemapArea, memory: params.mapMemory }
   );
 
   let combat: CombatState = ensureBattlemapAndPositions(
@@ -468,25 +481,24 @@ export function executePlayerGridMove(params: {
   player.facing = Math.atan2(targetX - startX, targetY - startY);
   player.x = targetX;
   player.y = targetY;
-  const propHere = map.props.find((p) => p.x === targetX && p.y === targetY && !p.blocksMovement);
-  player.elevation = propHere?.elevation ?? 0;
+  refreshUnitElevation(map, player);
   player.zone = syncZoneFromGrid(nextCombat, player);
 
   // Active BG3 Tactical Surface Mechanics (Difficult Terrain, Fire, Grease!)
   const surfaces = map.surfaces || [];
-  let extraDifficultFt = 0;
+  // Difficult terrain is already priced into pathRes.feetCost (each such square costs 10 ft)
   let steppedOnFire = false;
   let steppedOnGrease = false;
 
   for (const stepCoord of pathRes.path) {
     const sHere = surfaces.find((s) => s.x === stepCoord.x && s.y === stepCoord.y);
     if (!sHere) continue;
-    if (sHere.type === "difficult") extraDifficultFt += TILE_SIZE_FT;
     if (sHere.type === "fire") steppedOnFire = true;
     if (sHere.type === "grease") steppedOnGrease = true;
   }
 
-  const totalFeetSpent = pathRes.feetCost + extraDifficultFt;
+  const totalFeetSpent = pathRes.feetCost;
+  const crossedDifficult = totalFeetSpent > pathRes.steps * TILE_SIZE_FT;
   const nextFt = Math.max(0, econ.movementFtRemaining - totalFeetSpent);
   nextCombat.actionEconomy = {
     ...econ,
@@ -496,7 +508,7 @@ export function executePlayerGridMove(params: {
   };
 
   events.push(
-    `👣 Te desplazas ${totalFeetSpent} pies (${pathRes.steps} casillas${extraDifficultFt > 0 ? ", terreno difícil" : ""}) hasta (${targetX + 1}, ${targetY + 1}) · Restante: ${nextFt} pies.`
+    `👣 Te desplazas ${totalFeetSpent} pies (${pathRes.steps} casillas${crossedDifficult ? ", terreno difícil" : ""}) hasta (${targetX + 1}, ${targetY + 1}) · Restante: ${nextFt} pies.`
   );
 
   if (steppedOnFire) {
@@ -690,6 +702,7 @@ export function executePlayerWeaponAttack(params: {
   let isLongRangeDisadv = false;
   let coverAcBonus = 0;
   let coverNote: string | undefined;
+  let highGroundBonus = 0;
 
   if (hasGrid) {
     gridDistFt = tileDistanceFt(
@@ -700,7 +713,7 @@ export function executePlayerWeaponAttack(params: {
     if (gridDistFt > maxAllowedFt) {
       return {
         ok: false,
-        error: `${targetOrig.name} está a ${gridDistFt} pies y tu ${weaponName} alcanza ${maxAllowedFt} pies (${rangeInfo.label}). Haz clic en el tablero 3D para acercarte.`,
+        error: `${targetOrig.name} está a ${gridDistFt} pies y tu ${weaponName} alcanza ${maxAllowedFt} pies (${rangeInfo.label}). Haz clic en el tablero para acercarte.`,
         combat: workingCombat,
         character: workingChar,
         events,
@@ -717,6 +730,7 @@ export function executePlayerWeaponAttack(params: {
     );
     coverAcBonus = coverEval.acBonus;
     coverNote = coverEval.reason;
+    highGroundBonus = coverEval.highGroundBonus ?? 0;
     player.facing = Math.atan2(targetOrig.x! - player.x!, targetOrig.y! - player.y!);
   } else if (!ranged && player.zone !== targetOrig.zone) {
     // Legacy zone mode fallback (unit tests without grid)
@@ -803,7 +817,7 @@ export function executePlayerWeaponAttack(params: {
     luckyReroll = true;
   }
 
-  const total = d20.chosen + atkMod;
+  const total = d20.chosen + atkMod + highGroundBonus;
   const targetAc = target.ac + Math.max(target.cover ? 2 : 0, coverAcBonus);
   const hit =
     d20.critical === "nat20" || (d20.critical !== "nat1" && total >= targetAc);
@@ -861,10 +875,10 @@ export function executePlayerWeaponAttack(params: {
   const rollResult: RollResult = {
     rollId: crypto.randomUUID(),
     label: `Ataque con ${weaponName} → ${target.name}`,
-    diceFormula: `1d20${formatMod(atkMod)}`,
+    diceFormula: `1d20${formatMod(atkMod + highGroundBonus)}`,
     rawRolls: d20.rawRolls,
     chosenRoll: d20.chosen,
-    modifier: atkMod,
+    modifier: atkMod + highGroundBonus,
     total,
     dc: targetAc,
     success: hit,
@@ -873,7 +887,7 @@ export function executePlayerWeaponAttack(params: {
     advantageReasons: autoAdv.reasons.length ? autoAdv.reasons : undefined,
     luckyReroll: luckyReroll || undefined,
     damageRoll,
-    reason: advReason,
+    reason: highGroundBonus ? `${advReason} · Terreno elevado +${highGroundBonus}` : advReason,
   };
 
   // Check Victory!
@@ -1250,10 +1264,21 @@ export function advanceInitiativeToPlayerTurn(params: {
 
         let inAttackReach = false;
         let coverBonus = 0;
+        let enemyHighGround = 0;
+        let shootsFromRange = false;
 
         if (useGrid) {
           let dist = tileDistanceFt({ x: actor.x!, y: actor.y! }, { x: player.x!, y: player.y! });
-          if (dist > 5) {
+          // Archers and crossbowmen hold their position and shoot when they have a clear line
+          if (isRangedCombatant(actor) && dist > 5 && dist <= 80) {
+            const los = evaluateLineOfSightAndCover(
+              nextCombat.battlemap!,
+              { x: actor.x!, y: actor.y! },
+              { x: player.x!, y: player.y! }
+            );
+            shootsFromRange = !los.terrainBlocked;
+          }
+          if (dist > 5 && !shootsFromRange) {
             const chase = findGridPath({
               map: nextCombat.battlemap!,
               combatants: nextCombat.combatants,
@@ -1272,16 +1297,21 @@ export function advanceInitiativeToPlayerTurn(params: {
               actor.zone = syncZoneFromGrid(nextCombat, actor);
               dist = tileDistanceFt({ x: actor.x, y: actor.y }, { x: player.x!, y: player.y! });
               turnEvents.push(`👣 ${actor.name} avanza ${chase.feetCost} pies (ahora a ${dist} pies de ti).`);
+            } else if (dist > 5) {
+              turnEvents.push(`🧗 ${actor.name} no encuentra camino para alcanzarte y busca cómo subir o rodear.`);
             }
           }
+          refreshUnitElevation(nextCombat.battlemap!, actor);
           actor.facing = Math.atan2(player.x! - actor.x!, player.y! - actor.y!);
-          inAttackReach = dist <= 5;
+          inAttackReach = dist <= 5 || shootsFromRange;
           if (inAttackReach) {
-            coverBonus = evaluateLineOfSightAndCover(
+            const ev = evaluateLineOfSightAndCover(
               nextCombat.battlemap!,
               { x: actor.x!, y: actor.y! },
               { x: player.x!, y: player.y! }
-            ).acBonus;
+            );
+            coverBonus = ev.acBonus;
+            enemyHighGround = ev.highGroundBonus ?? 0;
           }
         } else {
           if (actor.zone !== player.zone) {
@@ -1294,10 +1324,11 @@ export function advanceInitiativeToPlayerTurn(params: {
         if (inAttackReach) {
           const effectiveAc = nextChar.ac + Math.max(player.cover ? 2 : 0, coverBonus);
           const d20 = rollD20(player.dodging ? "disadvantage" : "normal");
-          const atkTotal = d20.chosen + (actor.attackBonus ?? 3);
+          const atkTotal = d20.chosen + (actor.attackBonus ?? 3) + enemyHighGround;
           const hit =
             d20.critical === "nat20" ||
             (d20.critical !== "nat1" && atkTotal >= effectiveAc);
+          const verb = shootsFromRange ? "dispara" : "ataca";
 
           if (hit) {
             const dice = actor.damageDice || "1d6+1";
@@ -1308,11 +1339,11 @@ export function advanceInitiativeToPlayerTurn(params: {
             nextChar = patched.character;
             player.currentHp = nextChar.currentHp;
             turnEvents.push(
-              `⚔️ ${actor.name} ataca${player.dodging ? " (Desventaja)" : ""} (${atkTotal} vs CA ${effectiveAc}): ${d20.critical === "nat20" ? "¡CRÍTICO! " : ""}-${dmg} PG${player.raging ? " (mitad por Furia)" : ""} (${nextChar.currentHp}/${nextChar.maxHp}).`
+              `${shootsFromRange ? "🏹" : "⚔️"} ${actor.name} ${verb}${enemyHighGround ? " desde lo alto" : ""}${player.dodging ? " (Desventaja)" : ""} (${atkTotal} vs CA ${effectiveAc}): ${d20.critical === "nat20" ? "¡CRÍTICO! " : ""}-${dmg} PG${player.raging ? " (mitad por Furia)" : ""} (${nextChar.currentHp}/${nextChar.maxHp}).`
             );
           } else {
             turnEvents.push(
-              `🛡️ ${actor.name} ataca${player.dodging ? " (Desventaja)" : ""} (${atkTotal} vs CA ${effectiveAc}): falla contra tu defensa.`
+              `🛡️ ${actor.name} ${verb}${enemyHighGround ? " desde lo alto" : ""}${player.dodging ? " (Desventaja)" : ""} (${atkTotal} vs CA ${effectiveAc}): falla contra tu defensa.`
             );
           }
         }
@@ -1331,6 +1362,10 @@ export function advanceInitiativeToPlayerTurn(params: {
 
   nextCombat.recentEvents = [...(nextCombat.recentEvents || []), ...turnEvents].slice(-8);
   return { combat: nextCombat, character: nextChar, turnEvents, combatEnded: false };
+}
+
+function findNearestOpenTileForUnit(combat: CombatState, x: number, y: number, unitId: string) {
+  return findNearestOpenTile(combat.battlemap!, combat.combatants, x, y, unitId);
 }
 
 /**
@@ -1393,7 +1428,41 @@ export function executePlayerShove(params: {
     const map = nextCombat.battlemap;
 
     const blocked = isTileBlocked(map, nextCombat.combatants, pushX, pushY, target.id);
-    if (!blocked) {
+    const fromGround = groundElevationAt(map, tx, ty);
+    const intoDeep =
+      pushX >= 0 && pushY >= 0 && pushX < map.cols && pushY < map.rows && terrainAt(map, pushX, pushY) === "w";
+    const ledgeDrop =
+      !blocked && terrainAt(map, tx, ty) !== "=" ? fromGround - groundElevationAt(map, pushX, pushY) : 0;
+
+    if (intoDeep) {
+      // Into deep water / a chasm: hurt, loses the next turn clawing back to the nearest edge
+      const dmg = rollFormula("2d6").total;
+      target.currentHp = Math.max(0, target.currentHp - dmg);
+      target.morale = computeEnemyMorale(target);
+      const edge = findNearestOpenTileForUnit(nextCombat, pushX, pushY, target.id);
+      target.x = edge.x;
+      target.y = edge.y;
+      target.surprised = true;
+      if (!target.conditions.includes("prone")) target.conditions.push("prone");
+      refreshUnitElevation(map, target);
+      target.zone = syncZoneFromGrid(nextCombat, target);
+      events.push(
+        `🌊 Empujón (${total} vs CD ${resistDc}): ¡${target.name} cae al agua/abismo! Sufre ${dmg} PG y pierde su próximo turno saliendo como puede.`
+      );
+    } else if (!blocked && ledgeDrop > 0) {
+      // Off a ledge or a roof: 1d6 per 10 ft and lands prone
+      const dmg = rollFormula(`${ledgeDrop}d6`).total;
+      target.x = pushX;
+      target.y = pushY;
+      target.currentHp = Math.max(0, target.currentHp - dmg);
+      target.morale = computeEnemyMorale(target);
+      if (!target.conditions.includes("prone")) target.conditions.push("prone");
+      refreshUnitElevation(map, target);
+      target.zone = syncZoneFromGrid(nextCombat, target);
+      events.push(
+        `🪂 Empujón (${total} vs CD ${resistDc}): ¡${target.name} cae ${ledgeDrop * 10} pies! Sufre ${dmg} PG de caída y queda Derribado.`
+      );
+    } else if (!blocked && ledgeDrop === 0) {
       target.x = pushX;
       target.y = pushY;
       target.zone = syncZoneFromGrid(nextCombat, target);
@@ -1683,7 +1752,9 @@ export function executePlayerCastSpell(params: {
     if (map && meta.surfaceCreated) {
       const existing = map.surfaces || [];
       for (const t of affectedTiles.slice(0, 12)) {
-        const blocked = map.props.some((p) => p.blocksMovement && p.x === t.x && p.y === t.y);
+        const blocked =
+          map.props.some((p) => p.blocksMovement && p.x === t.x && p.y === t.y) ||
+          !terrainInfoAt(map, t.x, t.y).walkable;
         if (blocked) continue;
         const idx = existing.findIndex((s) => s.x === t.x && s.y === t.y);
         if (idx >= 0) existing[idx].type = meta.surfaceCreated;

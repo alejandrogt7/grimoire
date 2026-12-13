@@ -1,5 +1,6 @@
 import {
   BattlemapBiome,
+  BattlemapMemory,
   BattlemapProp,
   BattlemapPropType,
   BattlemapState,
@@ -8,6 +9,21 @@ import {
   CombatZone,
   InventoryItem,
 } from "@/types/game";
+import {
+  canStepBetween,
+  groundElevationAt,
+  normalizeMapText,
+  PROP_CATALOG,
+  propTags,
+  TAG_LABELS,
+  terrainAt,
+  terrainInfoAt,
+  tileMoveCost,
+  unitElevationAt,
+} from "./battlemapCore";
+import { floodReachable, generateTacticalMap } from "./mapgen";
+
+export { makeProp, unitElevationAt, groundElevationAt, terrainAt } from "./battlemapCore";
 
 export const TILE_SIZE_FT = 5;
 
@@ -152,44 +168,16 @@ export function inferBiomeFromLocation(locationName: string): BattlemapBiome {
   return "dungeon";
 }
 
-function makeProp(
-  type: BattlemapPropType,
-  x: number,
-  y: number,
-  overrides: Partial<BattlemapProp> = {}
-): BattlemapProp {
-  const defaults: Record<
-    BattlemapPropType,
-    { blocksMovement: boolean; cover: BattlemapProp["cover"]; elevation?: number; label: string }
-  > = {
-    table: { blocksMovement: true, cover: "half", label: "Mesa de roble (+2 CA)" },
-    barrel: { blocksMovement: true, cover: "half", label: "Barriles (+2 CA)" },
-    crate: { blocksMovement: true, cover: "half", label: "Cajas de carga (+2 CA)" },
-    pillar: { blocksMovement: true, cover: "three_quarters", label: "Columna (+5 CA)" },
-    wall: { blocksMovement: true, cover: "three_quarters", label: "Muro de piedra" },
-    tree: { blocksMovement: true, cover: "three_quarters", label: "Árbol antiguo (+5 CA)" },
-    rock: { blocksMovement: true, cover: "half", label: "Roca (+2 CA)" },
-    campfire: { blocksMovement: true, cover: "none", label: "Hoguera ardiente" },
-    brazier: { blocksMovement: true, cover: "half", label: "Brasero encendido" },
-    balcony: { blocksMovement: false, cover: "none", elevation: 1, label: "Altillo elevado" },
-    water: { blocksMovement: true, cover: "none", label: "Agua profunda" },
-    cart: { blocksMovement: true, cover: "half", label: "Carreta (+2 CA)" },
-    altar: { blocksMovement: true, cover: "half", label: "Altar antiguo (+2 CA)" },
-  };
-  const d = defaults[type];
-  return {
-    id: crypto.randomUUID(),
-    type,
-    x,
-    y,
-    elevation: d.elevation ?? 0,
-    blocksMovement: d.blocksMovement,
-    cover: d.cover,
-    label: d.label,
-    ...overrides,
-  };
+export interface ProceduralMapOptions {
+  features?: string[];
+  area?: string;
+  memory?: BattlemapMemory | null;
 }
 
+/**
+ * Builds the tactical map for a place. Coordinates from the AI (legacy `customProps`) are no longer
+ * trusted for layout: only their types are read as hints of what the place contains.
+ */
 export function generateProceduralBattlemap(
   locationName: string,
   explicitBiome?: BattlemapBiome,
@@ -198,190 +186,18 @@ export function generateProceduralBattlemap(
     x: number;
     y: number;
     label?: string;
-  }>
+  }>,
+  options: ProceduralMapOptions = {}
 ): BattlemapState {
   const biome = explicitBiome || inferBiomeFromLocation(locationName);
-  const cols = 12;
-  const rows = 10;
-
-  if (customProps && customProps.length > 0) {
-    const props = customProps
-      .filter((p) => p.x >= 0 && p.x < cols && p.y >= 0 && p.y < rows)
-      .map((p) => makeProp(p.type, Math.round(p.x), Math.round(p.y), p.label ? { label: p.label } : {}));
-    return {
-      biome,
-      cols,
-      rows,
-      tileSizeFt: TILE_SIZE_FT,
-      props,
-      title: locationName || BIOME_LABELS[biome],
-    };
-  }
-
-  const props: BattlemapProp[] = [];
-  switch (biome) {
-    case "tavern":
-      props.push(
-        makeProp("table", 3, 2),
-        makeProp("table", 8, 2),
-        makeProp("table", 4, 6),
-        makeProp("table", 8, 7),
-        makeProp("pillar", 5, 4),
-        makeProp("pillar", 7, 4),
-        makeProp("barrel", 1, 1),
-        makeProp("barrel", 1, 2),
-        makeProp("brazier", 6, 1, { label: "Chimenea / Brasero" }),
-        makeProp("crate", 10, 8)
-      );
-      break;
-    case "warehouse":
-      props.push(
-        // Raised mezzanine / altillo along top edge
-        makeProp("balcony", 4, 1),
-        makeProp("balcony", 5, 1),
-        makeProp("balcony", 6, 1),
-        makeProp("balcony", 7, 1),
-        makeProp("crate", 2, 3),
-        makeProp("crate", 3, 3),
-        makeProp("crate", 9, 3),
-        makeProp("barrel", 9, 4),
-        makeProp("pillar", 4, 5),
-        makeProp("pillar", 8, 5),
-        makeProp("crate", 2, 7),
-        makeProp("barrel", 3, 7),
-        makeProp("cart", 9, 7),
-        makeProp("brazier", 6, 5, { label: "Farol de aceite" })
-      );
-      break;
-    case "street":
-      props.push(
-        makeProp("wall", 0, 1),
-        makeProp("wall", 0, 2),
-        makeProp("wall", 11, 1),
-        makeProp("wall", 11, 2),
-        makeProp("cart", 4, 4),
-        makeProp("barrel", 3, 4),
-        makeProp("crate", 8, 3),
-        makeProp("crate", 8, 6),
-        makeProp("barrel", 2, 7),
-        makeProp("brazier", 6, 2, { label: "Farola del callejón" }),
-        makeProp("brazier", 6, 8, { label: "Farola del callejón" })
-      );
-      break;
-    case "forest":
-      props.push(
-        makeProp("tree", 1, 1),
-        makeProp("tree", 3, 2),
-        makeProp("tree", 9, 1),
-        makeProp("tree", 10, 3),
-        makeProp("tree", 1, 7),
-        makeProp("tree", 10, 8),
-        makeProp("rock", 5, 3),
-        makeProp("rock", 7, 6),
-        makeProp("campfire", 6, 5),
-        makeProp("rock", 3, 8)
-      );
-      break;
-    case "crypt":
-      props.push(
-        makeProp("altar", 6, 2, { label: "Sarcófago / Altar" }),
-        makeProp("pillar", 3, 2),
-        makeProp("pillar", 9, 2),
-        makeProp("pillar", 3, 6),
-        makeProp("pillar", 9, 6),
-        makeProp("brazier", 4, 2),
-        makeProp("brazier", 8, 2),
-        makeProp("brazier", 4, 7),
-        makeProp("brazier", 8, 7),
-        makeProp("wall", 5, 5),
-        makeProp("wall", 7, 5)
-      );
-      break;
-    case "cave":
-      props.push(
-        makeProp("rock", 2, 2),
-        makeProp("rock", 3, 2),
-        makeProp("rock", 9, 2),
-        makeProp("rock", 5, 4),
-        makeProp("rock", 8, 5),
-        makeProp("rock", 2, 7),
-        makeProp("rock", 9, 7),
-        makeProp("water", 0, 4),
-        makeProp("water", 0, 5),
-        makeProp("water", 1, 5),
-        makeProp("campfire", 6, 6)
-      );
-      break;
-    case "camp":
-      props.push(
-        makeProp("campfire", 6, 5),
-        makeProp("crate", 4, 4),
-        makeProp("barrel", 8, 4),
-        makeProp("cart", 2, 3),
-        makeProp("tree", 1, 1),
-        makeProp("tree", 10, 1),
-        makeProp("tree", 10, 8),
-        makeProp("rock", 3, 7),
-        makeProp("rock", 8, 7)
-      );
-      break;
-    case "throne":
-      props.push(
-        makeProp("altar", 6, 1, { label: "Trono señorial" }),
-        makeProp("balcony", 5, 1),
-        makeProp("balcony", 7, 1),
-        makeProp("pillar", 3, 3),
-        makeProp("pillar", 9, 3),
-        makeProp("pillar", 3, 7),
-        makeProp("pillar", 9, 7),
-        makeProp("brazier", 4, 2),
-        makeProp("brazier", 8, 2),
-        makeProp("table", 2, 5),
-        makeProp("table", 10, 5)
-      );
-      break;
-    case "bridge":
-      for (let y = 0; y < rows; y++) {
-        props.push(makeProp("water", 0, y), makeProp("water", 1, y));
-        props.push(makeProp("water", 10, y), makeProp("water", 11, y));
-      }
-      props.push(
-        makeProp("pillar", 2, 1),
-        makeProp("pillar", 9, 1),
-        makeProp("pillar", 2, 8),
-        makeProp("pillar", 9, 8),
-        makeProp("cart", 5, 4),
-        makeProp("barrel", 7, 5),
-        makeProp("crate", 4, 6),
-        makeProp("brazier", 3, 3),
-        makeProp("brazier", 8, 6)
-      );
-      break;
-    case "dungeon":
-    default:
-      props.push(
-        makeProp("pillar", 3, 2),
-        makeProp("pillar", 8, 2),
-        makeProp("pillar", 3, 7),
-        makeProp("pillar", 8, 7),
-        makeProp("brazier", 6, 2),
-        makeProp("brazier", 6, 7),
-        makeProp("crate", 2, 5),
-        makeProp("barrel", 9, 5),
-        makeProp("wall", 5, 4),
-        makeProp("rock", 7, 5)
-      );
-      break;
-  }
-
-  return {
+  return generateTacticalMap({
+    locationName: locationName || BIOME_LABELS[biome],
     biome,
-    cols,
-    rows,
-    tileSizeFt: TILE_SIZE_FT,
-    props,
-    title: locationName || BIOME_LABELS[biome],
-  };
+    features: options.features,
+    area: options.area,
+    memory: options.memory,
+    legacyPropTypes: (customProps || []).map((p) => p.type),
+  });
 }
 
 export function isTileBlocked(
@@ -392,6 +208,7 @@ export function isTileBlocked(
   ignoreCombatantId?: string
 ): boolean {
   if (x < 0 || y < 0 || x >= map.cols || y >= map.rows) return true;
+  if (!terrainInfoAt(map, x, y).walkable) return true;
   if (map.props.some((p) => p.blocksMovement && p.x === x && p.y === y)) {
     return true;
   }
@@ -409,16 +226,27 @@ export function isTileBlocked(
   return false;
 }
 
+/** Terrain or a blocking prop (ignores units): used for diagonal corner-cutting checks. */
+function isStaticBlocked(map: BattlemapState, x: number, y: number): boolean {
+  if (x < 0 || y < 0 || x >= map.cols || y >= map.rows) return true;
+  if (!terrainInfoAt(map, x, y).walkable) return true;
+  return map.props.some((p) => p.blocksMovement && p.x === x && p.y === y);
+}
+
 export function findNearestOpenTile(
   map: BattlemapState,
   combatants: Combatant[],
   prefX: number,
   prefY: number,
-  ignoreCombatantId?: string
+  ignoreCombatantId?: string,
+  options: { sameElevationAs?: number } = {}
 ): GridCoord {
   const clampedX = Math.max(0, Math.min(map.cols - 1, Math.round(prefX)));
   const clampedY = Math.max(0, Math.min(map.rows - 1, Math.round(prefY)));
-  if (!isTileBlocked(map, combatants, clampedX, clampedY, ignoreCombatantId)) {
+  const ok = (x: number, y: number) =>
+    !isTileBlocked(map, combatants, x, y, ignoreCombatantId) &&
+    (options.sameElevationAs === undefined || groundElevationAt(map, x, y) === options.sameElevationAs);
+  if (ok(clampedX, clampedY)) {
     return { x: clampedX, y: clampedY };
   }
   for (let radius = 1; radius <= Math.max(map.cols, map.rows); radius++) {
@@ -427,11 +255,14 @@ export function findNearestOpenTile(
         if (Math.max(Math.abs(dx), Math.abs(dy)) !== radius) continue;
         const nx = clampedX + dx;
         const ny = clampedY + dy;
-        if (!isTileBlocked(map, combatants, nx, ny, ignoreCombatantId)) {
+        if (ok(nx, ny)) {
           return { x: nx, y: ny };
         }
       }
     }
+  }
+  if (options.sameElevationAs !== undefined) {
+    return findNearestOpenTile(map, combatants, prefX, prefY, ignoreCombatantId);
   }
   return { x: clampedX, y: clampedY };
 }
@@ -455,6 +286,19 @@ export function syncZoneFromGrid(combat: CombatState, unit: Combatant): CombatZo
   return "far";
 }
 
+const RANGED_UNIT_RE = /\b(arquer|ballester|tirador|honder|arco|ballesta|honda|francotirador|lanzador)/i;
+
+export function isRangedCombatant(unit: Combatant): boolean {
+  return RANGED_UNIT_RE.test(`${unit.name} ${unit.notes || ""}`);
+}
+
+/** Recomputes a unit's height from where it stands (terrain + perch). */
+export function refreshUnitElevation(map: BattlemapState, unit: Combatant): void {
+  if (typeof unit.x === "number" && typeof unit.y === "number") {
+    unit.elevation = unitElevationAt(map, unit.x, unit.y);
+  }
+}
+
 export function ensureBattlemapAndPositions(
   combat: CombatState,
   locationName: string
@@ -465,16 +309,20 @@ export function ensureBattlemapAndPositions(
     next.battlemap = generateProceduralBattlemap(locationName);
   }
   const map = next.battlemap;
+  const spawns = map.spawns;
 
   const player = next.combatants.find((c) => c.kind === "player");
   if (player && (typeof player.x !== "number" || typeof player.y !== "number")) {
-    const pos = findNearestOpenTile(map, next.combatants, Math.floor(map.cols / 2), map.rows - 3, player.id);
+    const pref = spawns?.player[0] ?? { x: Math.floor(map.cols / 2), y: map.rows - 3 };
+    const pos = findNearestOpenTile(map, next.combatants, pref.x, pref.y, player.id);
     player.x = pos.x;
     player.y = pos.y;
   }
 
   const px = player?.x ?? Math.floor(map.cols / 2);
   const py = player?.y ?? map.rows - 3;
+  const playerGround = groundElevationAt(map, px, py);
+  const reachable = map.terrain ? floodReachable(map, { x: px, y: py }) : null;
 
   let allyIdx = 0;
   let enemyIdx = 0;
@@ -484,27 +332,74 @@ export function ensureBattlemapAndPositions(
     if (typeof unit.x === "number" && typeof unit.y === "number") continue;
 
     if (unit.kind === "companion") {
-      const offsetX = allyIdx % 2 === 0 ? -2 : 2;
-      const pos = findNearestOpenTile(map, next.combatants, px + offsetX, py, unit.id);
+      const pref = spawns?.player[1 + allyIdx] ?? { x: px + (allyIdx % 2 === 0 ? -2 : 2), y: py };
+      const pos = findNearestOpenTile(map, next.combatants, pref.x, pref.y, unit.id, { sameElevationAs: playerGround });
       unit.x = pos.x;
       unit.y = pos.y;
       allyIdx++;
-    } else {
-      // Place enemy according to its initial zone relative to player!
+      continue;
+    }
+
+    let pos: GridCoord | null = null;
+    if (unit.zone === "melee") {
+      pos = findNearestOpenTile(map, next.combatants, px, py - 1, unit.id, { sameElevationAs: playerGround });
+    } else if (spawns && reachable) {
+      // Archers like high ground they can actually reach; everyone else takes the far side
+      const high =
+        isRangedCombatant(unit) &&
+        [...reachable]
+          .map((k) => {
+            const [x, y] = k.split(",").map(Number);
+            return { x, y };
+          })
+          .filter(
+            (c) =>
+              groundElevationAt(map, c.x, c.y) > playerGround &&
+              tileDistanceFt(c, { x: px, y: py }) >= 20 &&
+              !isTileBlocked(map, next.combatants, c.x, c.y, unit.id)
+          )
+          .sort((a, b) => a.y - b.y || a.x - b.x)[0];
+      if (high) {
+        pos = high;
+      } else if (unit.zone === "near") {
+        const ring = [...reachable]
+          .map((k) => {
+            const [x, y] = k.split(",").map(Number);
+            return { x, y, d: tileDistanceFt({ x, y }, { x: px, y: py }) };
+          })
+          .filter(
+            (c) =>
+              c.d >= 15 &&
+              c.d <= 25 &&
+              c.y < py &&
+              groundElevationAt(map, c.x, c.y) === playerGround &&
+              !isTileBlocked(map, next.combatants, c.x, c.y, unit.id)
+          )
+          .sort((a, b) => a.d - b.d || Math.abs(a.x - px) - Math.abs(b.x - px));
+        pos = ring[(enemyIdx * 3) % Math.max(1, ring.length)] ?? null;
+      } else {
+        const sp = spawns.enemy[enemyIdx % spawns.enemy.length];
+        pos = findNearestOpenTile(map, next.combatants, sp.x, sp.y, unit.id);
+      }
+    }
+    if (!pos) {
       const distRows = unit.zone === "melee" ? 1 : unit.zone === "near" ? 3 : 5;
       const spreadX = (enemyIdx % 2 === 0 ? 1 : -1) * Math.ceil(enemyIdx / 2) * 2;
-      const targetX = Math.max(1, Math.min(map.cols - 2, px + spreadX));
-      const targetY = Math.max(1, py - distRows);
-      const pos = findNearestOpenTile(map, next.combatants, targetX, targetY, unit.id);
-      unit.x = pos.x;
-      unit.y = pos.y;
-      enemyIdx++;
+      pos = findNearestOpenTile(
+        map,
+        next.combatants,
+        Math.max(1, Math.min(map.cols - 2, px + spreadX)),
+        Math.max(1, py - distRows),
+        unit.id
+      );
     }
+    unit.x = pos.x;
+    unit.y = pos.y;
+    enemyIdx++;
   }
 
   for (const unit of next.combatants) {
-    const propHere = map.props.find((p) => p.x === unit.x && p.y === unit.y && !p.blocksMovement);
-    unit.elevation = propHere?.elevation ?? 0;
+    refreshUnitElevation(map, unit);
   }
 
   return next;
@@ -547,6 +442,28 @@ const DIRS_8: GridCoord[] = [
   { x: -1, y: -1 },
 ];
 
+/** Neighbours a unit can walk to from `cur`, with the movement cost (in squares) of entering each. */
+function walkableNeighbours(
+  map: BattlemapState,
+  combatants: Combatant[],
+  moverId: string,
+  cur: GridCoord
+): Array<GridCoord & { cost: number }> {
+  const out: Array<GridCoord & { cost: number }> = [];
+  for (const d of DIRS_8) {
+    const nx = cur.x + d.x;
+    const ny = cur.y + d.y;
+    if (isTileBlocked(map, combatants, nx, ny, moverId)) continue;
+    // Prevent diagonal corner-cutting through two adjacent blocking walls/props
+    if (d.x !== 0 && d.y !== 0) {
+      if (isStaticBlocked(map, cur.x + d.x, cur.y) && isStaticBlocked(map, cur.x, cur.y + d.y)) continue;
+    }
+    if (!canStepBetween(map, cur, { x: nx, y: ny })) continue;
+    out.push({ x: nx, y: ny, cost: tileMoveCost(map, nx, ny) });
+  }
+  return out;
+}
+
 export function findGridPath(params: {
   map: BattlemapState;
   combatants: Combatant[];
@@ -581,18 +498,22 @@ export function findGridPath(params: {
     return { reachable: false, path: [], steps: 0, feetCost: 0, provokesAoO: false, aooEnemies: [] };
   }
 
+  // Dijkstra over movement cost (difficult terrain costs double); the grid is tiny so a sorted frontier is enough
   const key = (x: number, y: number) => `${x},${y}`;
-  const visited = new Set<string>([key(startX, startY)]);
   const parent = new Map<string, GridCoord>();
-  const dist = new Map<string, number>([[key(startX, startY), 0]]);
-  const queue: GridCoord[] = [{ x: startX, y: startY }];
+  const cost = new Map<string, number>([[key(startX, startY), 0]]);
+  const frontier: Array<GridCoord & { c: number }> = [{ x: startX, y: startY, c: 0 }];
+  const done = new Set<string>();
 
   let foundGoal: GridCoord | null = null;
-  let bestClose: { coord: GridCoord; dTarget: number; steps: number } | null = null;
+  let bestClose: { coord: GridCoord; dTarget: number; cost: number } | null = null;
 
-  while (queue.length > 0) {
-    const cur = queue.shift()!;
-    const curSteps = dist.get(key(cur.x, cur.y)) ?? 0;
+  while (frontier.length > 0) {
+    frontier.sort((a, b) => a.c - b.c);
+    const cur = frontier.shift()!;
+    const ck = key(cur.x, cur.y);
+    if (done.has(ck)) continue;
+    done.add(ck);
 
     if (cur.x === targetX && cur.y === targetY) {
       foundGoal = cur;
@@ -604,32 +525,22 @@ export function findGridPath(params: {
       if (
         !bestClose ||
         dTarget < bestClose.dTarget ||
-        (dTarget === bestClose.dTarget && curSteps < bestClose.steps)
+        (dTarget === bestClose.dTarget && cur.c < bestClose.cost)
       ) {
-        bestClose = { coord: cur, dTarget, steps: curSteps };
+        bestClose = { coord: { x: cur.x, y: cur.y }, dTarget, cost: cur.c };
       }
     }
 
-    if (curSteps >= maxSteps) continue;
-
-    for (const d of DIRS_8) {
-      const nx = cur.x + d.x;
-      const ny = cur.y + d.y;
-      const nk = key(nx, ny);
-      if (visited.has(nk)) continue;
-      if (isTileBlocked(map, combatants, nx, ny, moverId)) continue;
-
-      // Prevent diagonal corner-cutting through two adjacent blocking walls/props
-      if (d.x !== 0 && d.y !== 0) {
-        const b1 = map.props.some((p) => p.blocksMovement && p.x === cur.x + d.x && p.y === cur.y);
-        const b2 = map.props.some((p) => p.blocksMovement && p.x === cur.x && p.y === cur.y + d.y);
-        if (b1 && b2) continue;
+    for (const n of walkableNeighbours(map, combatants, moverId, cur)) {
+      const nc = cur.c + n.cost;
+      if (nc > maxSteps) continue;
+      const nk = key(n.x, n.y);
+      if (done.has(nk)) continue;
+      if (nc < (cost.get(nk) ?? Infinity)) {
+        cost.set(nk, nc);
+        parent.set(nk, { x: cur.x, y: cur.y });
+        frontier.push({ x: n.x, y: n.y, c: nc });
       }
-
-      visited.add(nk);
-      parent.set(nk, cur);
-      dist.set(nk, curSteps + 1);
-      queue.push({ x: nx, y: ny });
     }
   }
 
@@ -647,7 +558,7 @@ export function findGridPath(params: {
   path.reverse();
 
   const steps = Math.max(0, path.length - 1);
-  const feetCost = steps * TILE_SIZE_FT;
+  const feetCost = (cost.get(key(endNode.x, endNode.y)) ?? steps) * TILE_SIZE_FT;
 
   // Check 5e Opportunity Attacks: leaving a square within 5ft of a living enemy into a square >5ft away
   const aooSet = new Map<string, Combatant>();
@@ -700,27 +611,21 @@ export function computeReachableTiles(params: {
   if (maxSteps <= 0) return out;
 
   const key = (x: number, y: number) => `${x},${y}`;
-  const queue: Array<{ x: number; y: number; steps: number; provokes: boolean }> = [
-    { x: mover.x, y: mover.y, steps: 0, provokes: false },
-  ];
-  const best = new Map<string, { steps: number; provokes: boolean }>([
-    [key(mover.x, mover.y), { steps: 0, provokes: false }],
+  type Node = { x: number; y: number; c: number; steps: number; provokes: boolean };
+  const frontier: Node[] = [{ x: mover.x, y: mover.y, c: 0, steps: 0, provokes: false }];
+  const best = new Map<string, { c: number; provokes: boolean }>([
+    [key(mover.x, mover.y), { c: 0, provokes: false }],
   ]);
 
-  while (queue.length > 0) {
-    const cur = queue.shift()!;
-    if (cur.steps >= maxSteps) continue;
+  while (frontier.length > 0) {
+    frontier.sort((a, b) => a.c - b.c || Number(a.provokes) - Number(b.provokes));
+    const cur = frontier.shift()!;
+    const curBest = best.get(key(cur.x, cur.y));
+    if (curBest && (curBest.c < cur.c || (curBest.c === cur.c && !curBest.provokes && cur.provokes))) continue;
 
-    for (const d of DIRS_8) {
-      const nx = cur.x + d.x;
-      const ny = cur.y + d.y;
-      if (isTileBlocked(params.map, params.combatants, nx, ny, mover.id)) continue;
-
-      if (d.x !== 0 && d.y !== 0) {
-        const b1 = params.map.props.some((p) => p.blocksMovement && p.x === cur.x + d.x && p.y === cur.y);
-        const b2 = params.map.props.some((p) => p.blocksMovement && p.x === cur.x && p.y === cur.y + d.y);
-        if (b1 && b2) continue;
-      }
+    for (const n of walkableNeighbours(params.map, params.combatants, mover.id, cur)) {
+      const nc = cur.c + n.cost;
+      if (nc > maxSteps) continue;
 
       let stepProvokes = cur.provokes;
       if (!params.disengaged && !stepProvokes) {
@@ -730,30 +635,29 @@ export function computeReachableTiles(params: {
             (foe) =>
               typeof foe.x === "number" &&
               typeof foe.y === "number" &&
-              tileDistanceFt({ x: nx, y: ny }, { x: foe.x, y: foe.y }) > 5
+              tileDistanceFt({ x: n.x, y: n.y }, { x: foe.x, y: foe.y }) > 5
           )
         ) {
           stepProvokes = true;
         }
       }
 
-      const nk = key(nx, ny);
-      const nextSteps = cur.steps + 1;
+      const nk = key(n.x, n.y);
       const prevBest = best.get(nk);
       if (
         !prevBest ||
-        nextSteps < prevBest.steps ||
-        (nextSteps === prevBest.steps && !stepProvokes && prevBest.provokes)
+        nc < prevBest.c ||
+        (nc === prevBest.c && !stepProvokes && prevBest.provokes)
       ) {
-        best.set(nk, { steps: nextSteps, provokes: stepProvokes });
+        best.set(nk, { c: nc, provokes: stepProvokes });
         out.set(nk, {
-          x: nx,
-          y: ny,
-          steps: nextSteps,
-          feetCost: nextSteps * TILE_SIZE_FT,
+          x: n.x,
+          y: n.y,
+          steps: cur.steps + 1,
+          feetCost: nc * TILE_SIZE_FT,
           provokesAoO: stepProvokes,
         });
-        queue.push({ x: nx, y: ny, steps: nextSteps, provokes: stepProvokes });
+        frontier.push({ x: n.x, y: n.y, c: nc, steps: cur.steps + 1, provokes: stepProvokes });
       }
     }
   }
@@ -765,6 +669,10 @@ export interface CoverEvaluation {
   cover: "none" | "half" | "three_quarters";
   acBonus: 0 | 2 | 5;
   reason?: string;
+  /** +2 to hit when the attacker stands higher than the target (BG3-style high ground). */
+  highGroundBonus?: 0 | 2;
+  /** A wall or a building stands between both sides: no clear shot at all. */
+  terrainBlocked?: boolean;
 }
 
 export function evaluateLineOfSightAndCover(
@@ -772,10 +680,13 @@ export function evaluateLineOfSightAndCover(
   from: GridCoord,
   to: GridCoord
 ): CoverEvaluation {
+  const fromElev = unitElevationAt(map, from.x, from.y);
+  const toElev = unitElevationAt(map, to.x, to.y);
+  const highGroundBonus: 0 | 2 = fromElev > toElev ? 2 : 0;
   const dx = to.x - from.x;
   const dy = to.y - from.y;
   const steps = Math.max(Math.abs(dx), Math.abs(dy)) * 2;
-  if (steps <= 2) return { cover: "none", acBonus: 0 };
+  if (steps <= 2) return { cover: "none", acBonus: 0, highGroundBonus };
 
   let bestCover: "none" | "half" | "three_quarters" = "none";
   let coverPropLabel: string | undefined;
@@ -786,8 +697,18 @@ export function evaluateLineOfSightAndCover(
     const gy = Math.round(from.y + dy * t);
     if ((gx === from.x && gy === from.y) || (gx === to.x && gy === to.y)) continue;
 
+    // Walls, rock and buildings between both sides
+    const terr = terrainAt(map, gx, gy);
+    if (terr === "#" || (terr === "R" && Math.max(fromElev, toElev) < 2)) {
+      bestCover = "three_quarters";
+      coverPropLabel = terr === "R" ? "edificio" : "muro";
+      break;
+    }
+
     const prop = map.props.find((p) => p.x === gx && p.y === gy && p.cover !== "none");
     if (!prop) continue;
+    // Shooting down from above ignores low (half) cover
+    if (prop.cover === "half" && fromElev > toElev) continue;
     if (prop.cover === "three_quarters") {
       bestCover = "three_quarters";
       coverPropLabel = prop.label || prop.type;
@@ -800,10 +721,148 @@ export function evaluateLineOfSightAndCover(
   }
 
   if (bestCover === "three_quarters") {
-    return { cover: "three_quarters", acBonus: 5, reason: `Cobertura 3/4 (${coverPropLabel}, +5 CA)` };
+    const terrainBlocked = coverPropLabel === "muro" || coverPropLabel === "edificio";
+    return { cover: "three_quarters", acBonus: 5, reason: `Cobertura 3/4 (${coverPropLabel}, +5 CA)`, highGroundBonus, terrainBlocked };
   }
   if (bestCover === "half") {
-    return { cover: "half", acBonus: 2, reason: `Cobertura media (${coverPropLabel}, +2 CA)` };
+    return { cover: "half", acBonus: 2, reason: `Cobertura media (${coverPropLabel}, +2 CA)`, highGroundBonus };
   }
-  return { cover: "none", acBonus: 0 };
+  return { cover: "none", acBonus: 0, highGroundBonus };
+}
+
+// ─── Map ↔ AI bridge ────────────────────────────────────────────────────────
+
+const ELEVATION_LABEL = ["suelo", "altura 1 (10 pies)", "altura 2 (20 pies)", "altura 3"];
+
+function componentsOf(map: BattlemapState, codes: string[]): GridCoord[][] {
+  const seen = new Set<string>();
+  const comps: GridCoord[][] = [];
+  for (let y = 0; y < map.rows; y++)
+    for (let x = 0; x < map.cols; x++) {
+      const k = `${x},${y}`;
+      if (seen.has(k) || !codes.includes(terrainAt(map, x, y))) continue;
+      const comp: GridCoord[] = [];
+      const queue = [{ x, y }];
+      seen.add(k);
+      while (queue.length) {
+        const c = queue.shift()!;
+        comp.push(c);
+        for (const d of DIRS_8.slice(0, 4)) {
+          const n = { x: c.x + d.x, y: c.y + d.y };
+          const nk = `${n.x},${n.y}`;
+          if (n.x < 0 || n.y < 0 || n.x >= map.cols || n.y >= map.rows) continue;
+          if (seen.has(nk) || !codes.includes(terrainAt(map, n.x, n.y))) continue;
+          seen.add(nk);
+          queue.push(n);
+        }
+      }
+      comps.push(comp);
+    }
+  return comps;
+}
+
+function boxLabel(cells: GridCoord[]): string {
+  const xs = cells.map((c) => c.x + 1);
+  const ys = cells.map((c) => c.y + 1);
+  const x0 = Math.min(...xs);
+  const x1 = Math.max(...xs);
+  const y0 = Math.min(...ys);
+  const y1 = Math.max(...ys);
+  if (x0 === x1 && y0 === y1) return `(${x0},${y0})`;
+  return `x${x0 === x1 ? x0 : `${x0}-${x1}`}, y${y0 === y1 ? y0 : `${y0}-${y1}`}`;
+}
+
+/**
+ * Compact, human-readable description of the battlefield for the Referee: heights, hazards, the
+ * interactive objects (with what can be done with them) and where every combatant stands.
+ * Coordinates are 1-based, as the player sees them.
+ */
+export function describeBattlemapForAI(map: BattlemapState, combatants: Combatant[]): string {
+  const lines: string[] = [];
+  lines.push(
+    `MAPA TÁCTICO "${map.title || BIOME_LABELS[map.biome]}" (${BIOME_LABELS[map.biome]}; ${map.cols}×${map.rows} casillas de 5 pies; x de 1 a ${map.cols} hacia la derecha, y de 1 a ${map.rows} hacia abajo).`
+  );
+
+  if (map.terrain) {
+    const terrainLines: string[] = [];
+    const groups: Array<[string[], string]> = [
+      [["^"], "Zona elevada (altura 1 = 10 pies, se sube por escaleras o trepando)"],
+      [["R"], "Tejados (altura 2 = 20 pies, se sube por escaleras de mano o trepando)"],
+      [["="], "Escaleras / rampa"],
+      [["w"], "Agua profunda o abismo (no se cruza andando)"],
+      [["~"], "Agua poco profunda (terreno difícil)"],
+      [[":"], "Escombros (terreno difícil)"],
+    ];
+    for (const [codes, label] of groups) {
+      const comps = componentsOf(map, codes).filter((c) => c.length > 0).slice(0, 5);
+      if (comps.length) terrainLines.push(`- ${label}: ${comps.map(boxLabel).join("; ")}`);
+    }
+    if (terrainLines.length) lines.push(`Terreno:\n${terrainLines.join("\n")}`);
+  }
+
+  const groupsByLabel = new Map<string, { prop: BattlemapProp; cells: GridCoord[] }>();
+  for (const p of map.props) {
+    const name = (p.label || PROP_CATALOG[p.type]?.label || p.type).replace(/\s*\([^)]*\)\s*$/, "");
+    const g = groupsByLabel.get(name);
+    if (g) g.cells.push({ x: p.x, y: p.y });
+    else groupsByLabel.set(name, { prop: p, cells: [{ x: p.x, y: p.y }] });
+  }
+  if (groupsByLabel.size) {
+    const objLines = [...groupsByLabel.entries()].map(([name, g]) => {
+      const tags = propTags(g.prop).map((t) => TAG_LABELS[t]);
+      const cover = g.prop.cover === "half" ? "cobertura media" : g.prop.cover === "three_quarters" ? "cobertura 3/4" : "";
+      const extra = [cover, ...tags].filter(Boolean).join(", ");
+      const where = g.cells.length > 6 ? `${g.cells.length} repartidos` : g.cells.map((c) => `(${c.x + 1},${c.y + 1})`).join(" ");
+      return `- ${name}${g.cells.length > 1 ? ` ×${g.cells.length}` : ""} ${where}${extra ? ` [${extra}]` : ""}`;
+    });
+    lines.push(`Objetos:\n${objLines.join("\n")}`);
+  }
+
+  const hazards = (map.surfaces || []).filter((s) => s.type !== "scorch" && s.type !== "blood");
+  if (hazards.length) {
+    lines.push(
+      `Superficies: ${hazards
+        .slice(0, 12)
+        .map((s) => `${s.type === "fire" ? "fuego" : s.type === "grease" ? "grasa" : s.type === "water" ? "charco" : "difícil"} (${s.x + 1},${s.y + 1})`)
+        .join(", ")}`
+    );
+  }
+
+  const units = combatants
+    .filter((c) => c.currentHp > 0 && typeof c.x === "number" && typeof c.y === "number")
+    .map((c) => {
+      const elev = unitElevationAt(map, c.x!, c.y!);
+      const who = c.kind === "player" ? `${c.name} (JUGADOR)` : c.name;
+      return `- ${who} en (${c.x! + 1},${c.y! + 1}), ${ELEVATION_LABEL[Math.min(3, elev)]}`;
+    });
+  if (units.length) lines.push(`Posiciones:\n${units.join("\n")}`);
+
+  return lines.join("\n");
+}
+
+/** Every tile a free-text reference ("el tejado", "la lámpara", "la barra") could mean. */
+export function resolveMapTargetTiles(map: BattlemapState, query: string): Array<GridCoord & { prop?: BattlemapProp }> {
+  const q = normalizeMapText(query);
+  if (!q) return [];
+  const out: Array<GridCoord & { prop?: BattlemapProp }> = [];
+  for (const p of map.props) {
+    const def = PROP_CATALOG[p.type];
+    const names = [...(def?.names || []), normalizeMapText(p.label || ""), p.type];
+    if (names.some((n) => n && (q.includes(normalizeMapText(n)) || normalizeMapText(n).includes(q)))) {
+      out.push({ x: p.x, y: p.y, prop: p });
+    }
+  }
+  if (out.length) return out;
+  for (let y = 0; y < map.rows; y++)
+    for (let x = 0; x < map.cols; x++) {
+      const info = terrainInfoAt(map, x, y);
+      if (info.names.some((n) => q.includes(normalizeMapText(n)))) out.push({ x, y });
+    }
+  return out;
+}
+
+export function nearestTile<T extends GridCoord>(tiles: T[], from: GridCoord): T | undefined {
+  return [...tiles].sort(
+    (a, b) => tileDistanceFt(a, from) - tileDistanceFt(b, from) || Math.abs(a.y - from.y) - Math.abs(b.y - from.y)
+  )[0];
 }

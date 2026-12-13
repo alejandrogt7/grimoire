@@ -5,6 +5,7 @@ import { abilityModifier, formatMod, getPassivePerception, proficiencyBonus } fr
 import { buildInformationFogNpcSection, getSettlementModifiers } from "@/lib/simulation";
 import { ABILITY_LABELS } from "@/lib/srd5e";
 import { CampaignBundle } from "@/types/game";
+import { describeBattlemapForAI } from "@/lib/battlemap";
 
 export function buildWorldSnapshot(bundle: CampaignBundle, queryHint = ""): string {
   const { campaign, character, companions, npcs, quests, clocks, chapters } = bundle;
@@ -44,6 +45,9 @@ export function buildWorldSnapshot(bundle: CampaignBundle, queryHint = ""): stri
         ? `\nEntorno táctico: ${campaign.combatState.terrainFeatures
             .map((t) => `${t.name} [${t.zone}]: ${t.effect}`)
             .join(" | ")}`
+        : "") +
+      (campaign.combatState.battlemap
+        ? `\n\n${describeBattlemapForAI(campaign.combatState.battlemap, campaign.combatState.combatants)}`
         : "")
     : "Fuera de combate.";
 

@@ -30,6 +30,7 @@ import {
   ensureBattlemapAndPositions,
   findNearestOpenTile,
   generateProceduralBattlemap,
+  makeProp,
   syncZoneFromGrid,
 } from "@/lib/battlemap";
 import {
@@ -432,23 +433,7 @@ export async function runDeterministicCombatAction(params: {
       map.props.splice(existingIdx, 1);
     } else {
       if (existingIdx >= 0) map.props.splice(existingIdx, 1);
-      const pt = params.action.propType;
-      const blocksMovement = pt !== "balcony";
-      const cover =
-        pt === "pillar" || pt === "wall" || pt === "tree"
-          ? "three_quarters"
-          : pt === "water" || pt === "balcony" || pt === "campfire"
-            ? "none"
-            : "half";
-      map.props.push({
-        id: crypto.randomUUID(),
-        type: pt,
-        x: gx,
-        y: gy,
-        elevation: pt === "balcony" ? 1 : 0,
-        blocksMovement,
-        cover,
-      });
+      map.props.push(makeProp(params.action.propType, gx, gy, { id: crypto.randomUUID() }));
     }
     updateCampaign(params.campaignId, { combatState: nextCombat });
     return { status: "completed", bundle: getCampaignBundle(params.campaignId)! };

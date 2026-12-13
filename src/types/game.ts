@@ -164,7 +164,32 @@ export type BattlemapPropType =
   | "balcony"
   | "water"
   | "cart"
-  | "altar";
+  | "altar"
+  | "counter"
+  | "chandelier"
+  | "shelf"
+  | "statue"
+  | "sarcophagus"
+  | "tent"
+  | "throne"
+  | "well"
+  | "stall"
+  | "bush"
+  | "haystack"
+  | "ladder"
+  | "door"
+  | "log";
+
+/** What the DM (AI) and the player can do with a prop beyond using it as cover. */
+export type BattlemapPropTag =
+  | "climbable"
+  | "flammable"
+  | "breakable"
+  | "toppleable"
+  | "hanging"
+  | "pushable"
+  | "hiding"
+  | "fire_source";
 
 export interface BattlemapProp {
   id: string;
@@ -175,9 +200,20 @@ export interface BattlemapProp {
   blocksMovement: boolean;
   cover: "none" | "half" | "three_quarters";
   label?: string;
+  tags?: BattlemapPropTag[];
+  /** Rotation hint for elongated props (counters, logs, carts): 0 = horizontal, 1 = vertical. */
+  orient?: 0 | 1;
 }
 
-export type BattlemapSurfaceType = "fire" | "grease" | "water" | "difficult" | "blood";
+/**
+ * Terrain codes, one char per tile (rows of strings in BattlemapState.terrain):
+ * "." floor · "," path / carpet / road · "#" wall or solid rock · "~" shallow water (difficult)
+ * "w" deep water or chasm (impassable on foot) · "^" high ground (elevation 1: balcony, ledge, dais)
+ * "R" roof (elevation 2) · "=" stairs / ramp (connects heights) · ":" rubble (difficult) · "g" grass / undergrowth
+ */
+export type BattlemapTerrainCode = "." | "," | "#" | "~" | "w" | "^" | "R" | "=" | ":" | "g";
+
+export type BattlemapSurfaceType = "fire" | "grease" | "water" | "difficult" | "blood" | "scorch";
 
 export interface BattlemapSurface {
   id: string;
@@ -195,6 +231,21 @@ export interface BattlemapState {
   surfaces?: BattlemapSurface[];
   floorImageUrl?: string;
   title?: string;
+  /** Rows of BattlemapTerrainCode chars. Absent on legacy maps (everything is floor). */
+  terrain?: string[];
+  /** Stable key of the place this map belongs to: same place + area = same map. */
+  mapKey?: string;
+  seed?: number;
+  areaName?: string;
+  /** Ids of the props the generator created, so destroyed ones can be remembered between visits. */
+  basePropIds?: string[];
+  spawns?: { player: Array<{ x: number; y: number }>; enemy: Array<{ x: number; y: number }> };
+}
+
+/** What a place remembers from previous fights there (destroyed props, scorch marks, blood). */
+export interface BattlemapMemory {
+  removedPropIds: string[];
+  surfaces: BattlemapSurface[];
 }
 
 export interface ActionEconomy {

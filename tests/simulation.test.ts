@@ -109,3 +109,19 @@ test("buildInformationFogNpcSection separates present vs distant NPCs and resolv
   assert.equal(stats.ac, 16);
   assert.equal(advanceInWorldTime("Día 1 — Noche cerrada", 1), "Día 2 — Amanecer");
 });
+
+test("advanceInWorldTime preserves the Forgotten Realms calendar", () => {
+  assert.equal(
+    advanceInWorldTime("1494 CV · 1 de Tarsakh, Anochecer", 1),
+    "1494 CV · 1 de Tarsakh, Noche cerrada"
+  );
+  assert.equal(
+    advanceInWorldTime("1494 CV · 30 de Tarsakh, Noche cerrada", 1),
+    "1494 CV · 1 de Mirtul, Amanecer"
+  );
+  assert.equal(
+    advanceInWorldTime("1494 CV · 30 de Nightal, Noche cerrada", 1),
+    "1495 CV · 1 de Martillo, Amanecer"
+  );
+  assert.equal(advanceInWorldTime("Día 3 — Mediodía", 2), "Día 3 — Anochecer");
+});

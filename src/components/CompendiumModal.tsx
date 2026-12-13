@@ -26,6 +26,15 @@ import {
 } from "lucide-react";
 import { getSettlementModifiers } from "@/lib/simulation";
 import {
+  FORGOTTEN_REALMS_CALENDAR,
+  FORGOTTEN_REALMS_DEITIES,
+  FORGOTTEN_REALMS_ERA,
+  FORGOTTEN_REALMS_FACTIONS,
+} from "@/lib/forgottenRealms";
+import { NpcRelationshipMeters } from "./NpcRelationshipMeters";
+import { WorldMapCanvas } from "./WorldMapCanvas";
+import { sfxAudio } from "@/lib/sfxAudio";
+import {
   CampaignBundle,
   CampaignLethality,
   CampaignTone,
@@ -42,10 +51,13 @@ export type CompendiumCategory =
   | "all"
   | "npcs"
   | "locations"
+  | "map"
+  | "rumors"
   | "quests"
   | "items"
   | "spells"
   | "chapters"
+  | "faerun"
   | "dm";
 
 type WikiEntry =
@@ -67,6 +79,7 @@ interface CompendiumModalProps {
   onAttackNpc: (npcId: string) => void;
   onAddNpcMemory: (npcId: string, text: string) => void;
   onCreateChapter: () => void;
+  onForgeNextChronicle?: () => void;
   onUpdateMeta: (patch: {
     tone?: CampaignTone;
     lethality?: CampaignLethality;
@@ -76,6 +89,8 @@ interface CompendiumModalProps {
   onInsertAction: (text: string) => void;
   onToggleEquip: (itemId: string) => void;
   onUseConsumable: (itemId: string) => void;
+  onBuyItem?: (itemName: string, priceGold: number, note?: string) => void;
+  onSellItem?: (itemId: string, priceGold: number) => void;
 }
 
 export function CompendiumModal({
@@ -89,13 +104,17 @@ export function CompendiumModal({
   onAttackNpc,
   onAddNpcMemory,
   onCreateChapter,
+  onForgeNextChronicle,
   onUpdateMeta,
   onInsertAction,
   onToggleEquip,
   onUseConsumable,
+  onBuyItem,
+  onSellItem,
 }: CompendiumModalProps) {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<CompendiumCategory>(initialCategory);
+  const [regionFilter, setRegionFilter] = useState<string>("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [memoryDraft, setMemoryDraft] = useState("");
   const [dmNotesDraft, setDmNotesDraft] = useState(bundle.campaign.dmNotes);
@@ -118,29 +137,48 @@ export function CompendiumModal({
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
 
+  const discoveredNpcs = useMemo(
+    () => bundle.npcs.filter((n) => n.statblock?.discovered !== false),
+    [bundle.npcs]
+  );
+  const discoveredLocations = useMemo(
+    () => bundle.locations.filter((l) => l.discovered !== false),
+    [bundle.locations]
+  );
+  const hiddenNpcCount = bundle.npcs.length - discoveredNpcs.length;
+  const hiddenLocCount = bundle.locations.length - discoveredLocations.length;
+
+  const visibleQuests = useMemo(
+    () => bundle.quests.filter((q) => q.status !== "unoffered" && q.status !== "declined"),
+    [bundle.quests]
+  );
+
   const allEntries = useMemo<WikiEntry[]>(() => {
     return [
-      ...bundle.npcs.map((n) => ({
+      ...discoveredNpcs.map((n) => ({
         id: `npc:${n.id}`,
         kind: "npc" as const,
         title: n.name,
         subtitle: `${n.title} · ${n.location || "Desconocido"}`,
-        searchBlob: `${n.name} ${n.title} ${n.description} ${n.agenda} ${n.location} ${(n.memories || []).map((m) => m.summary).join(" ")}`.toLowerCase(),
+        searchBlob: `${n.name} ${n.title} ${n.location} ${(n.memories || []).map((m) => m.summary).join(" ")}`.toLowerCase(),
         data: n,
       })),
-      ...bundle.locations.map((l) => ({
+      ...discoveredLocations.map((l) => ({
         id: `loc:${l.id}`,
         kind: "location" as const,
         title: l.name,
         subtitle: `${l.populationSize} · Rep ${l.reputation}`,
-        searchBlob: `${l.name} ${l.region} ${l.description} ${(l.factions || []).join(" ")} ${(l.rumors || []).map((r) => r.text).join(" ")}`.toLowerCase(),
+        searchBlob: `${l.name} ${l.region} ${l.description} ${l.governor || ""} ${l.economy || ""} ${(l.factions || []).join(" ")} ${(l.rumors || []).map((r) => r.text).join(" ")}`.toLowerCase(),
         data: l,
       })),
-      ...bundle.quests.map((q) => ({
+      ...visibleQuests.map((q) => ({
         id: `quest:${q.id}`,
         kind: "quest" as const,
         title: q.title,
-        subtitle: `Misión · ${q.status}`,
+        subtitle:
+          q.status === "offered"
+            ? "Misión ofrecida · decide si aceptas"
+            : `Misión · ${q.status}`,
         searchBlob: `${q.title} ${q.description} ${q.status}`.toLowerCase(),
         data: q,
       })),
@@ -171,6 +209,32 @@ export function CompendiumModal({
     ];
   }, [bundle]);
 
+  const discoveredRegions = useMemo(() => {
+    const set = new Set<string>();
+    for (const loc of discoveredLocations) {
+      if (loc.region?.trim()) set.add(loc.region.trim());
+    }
+    return Array.from(set).sort();
+  }, [discoveredLocations]);
+
+  const allRumors = useMemo(() => {
+    const out: Array<{ location: string; text: string; heat: 1 | 2 | 3 }> = [];
+    for (const loc of discoveredLocations) {
+      for (const r of loc.rumors || []) {
+        out.push({ location: loc.name, text: r.text, heat: r.heat || 1 });
+      }
+    }
+    return out;
+  }, [discoveredLocations]);
+
+  const locRegionByName = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const loc of discoveredLocations) {
+      if (loc.region?.trim()) map.set(loc.name.toLowerCase(), loc.region.trim());
+    }
+    return map;
+  }, [discoveredLocations]);
+
   const filteredEntries = useMemo(() => {
     const q = query.trim().toLowerCase();
     return allEntries.filter((e) => {
@@ -182,10 +246,19 @@ export function CompendiumModal({
         if (category === "spells" && e.kind !== "spell") return false;
         if (category === "chapters" && e.kind !== "chapter") return false;
       }
+      if (regionFilter !== "all" && (category === "locations" || category === "npcs")) {
+        if (e.kind === "location" && (e.data.region?.trim() || "") !== regionFilter) {
+          return false;
+        }
+        if (e.kind === "npc") {
+          const npcReg = locRegionByName.get((e.data.location || "").toLowerCase()) || "";
+          if (npcReg !== regionFilter) return false;
+        }
+      }
       if (!q) return true;
       return e.searchBlob.includes(q);
     });
-  }, [allEntries, category, query]);
+  }, [allEntries, category, query, regionFilter, locRegionByName]);
 
   const selectedEntry = useMemo(() => {
     if (selectedId) {
@@ -197,14 +270,23 @@ export function CompendiumModal({
 
   if (!open) return null;
 
+  const isForgottenRealms =
+    bundle.campaign.setting.toLowerCase().includes("reinos olvidados") ||
+    bundle.campaign.setting.toLowerCase().includes("faer");
+
   const tabs: Array<{ key: CompendiumCategory; label: string; icon: React.ReactNode }> = [
     { key: "all", label: "Todo", icon: <Sparkles className="h-3.5 w-3.5" /> },
-    { key: "npcs", label: `PNJs (${bundle.npcs.length})`, icon: <Users className="h-3.5 w-3.5" /> },
-    { key: "locations", label: `Ciudades (${bundle.locations.length})`, icon: <Compass className="h-3.5 w-3.5" /> },
-    { key: "quests", label: `Misiones (${bundle.quests.length})`, icon: <ScrollText className="h-3.5 w-3.5" /> },
+    { key: "npcs", label: `PNJs (${discoveredNpcs.length})`, icon: <Users className="h-3.5 w-3.5" /> },
+    { key: "locations", label: `Ciudades (${discoveredLocations.length})`, icon: <Compass className="h-3.5 w-3.5" /> },
+    { key: "map", label: "Mapa", icon: <MapPin className="h-3.5 w-3.5" /> },
+    { key: "rumors", label: `Rumores (${allRumors.length})`, icon: <MessageSquareQuote className="h-3.5 w-3.5" /> },
+    { key: "quests", label: `Misiones (${visibleQuests.length})`, icon: <ScrollText className="h-3.5 w-3.5" /> },
     { key: "items", label: `Equipo (${bundle.character.inventory.length})`, icon: <Backpack className="h-3.5 w-3.5" /> },
     { key: "spells", label: `Magia (${bundle.character.spells.length})`, icon: <Flame className="h-3.5 w-3.5" /> },
     { key: "chapters", label: `Crónica (${bundle.chapters?.length || 0})`, icon: <BookOpen className="h-3.5 w-3.5" /> },
+    ...(isForgottenRealms
+      ? [{ key: "faerun" as const, label: "Atlas Faerûn", icon: <MapPin className="h-3.5 w-3.5" /> }]
+      : []),
     { key: "dm", label: "Master", icon: <SlidersHorizontal className="h-3.5 w-3.5" /> },
   ];
 
@@ -297,11 +379,195 @@ export function CompendiumModal({
             >
               <Plus className="h-3.5 w-3.5" /> Archivar capítulo
             </button>
+            {onForgeNextChronicle && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  onClose();
+                  onForgeNextChronicle();
+                }}
+                title="Archiva este arco y forja una nueva Crónica (Arco II, III...) conservando tu personaje, nivel, equipo y compañeros"
+                className="brass-button inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold disabled:opacity-40 cursor-pointer"
+              >
+                <Sparkles className="h-3.5 w-3.5" /> Siguiente Crónica
+              </button>
+            )}
+            {(hiddenLocCount > 0 || hiddenNpcCount > 0) && (
+              <span
+                title="El mundo tiene regiones y personajes ya existentes que descubrirás al explorar"
+                className="rounded-full border border-white/10 bg-black/40 px-2.5 py-1 text-[10px] text-stone-400"
+              >
+                🗺️ Sin explorar: {hiddenLocCount} lug. · {hiddenNpcCount} PNJs
+              </span>
+            )}
           </div>
         </div>
 
+        {/* Region Filter Strip (for Large / Realistic multi-region worlds) */}
+        {(category === "locations" || category === "npcs") && discoveredRegions.length > 1 && (
+          <div className="flex flex-wrap items-center gap-1.5 border-b border-amber-400/10 bg-black/35 px-5 py-2 text-[11px]">
+            <span className="mr-1 font-semibold uppercase tracking-wider text-stone-400">
+              Región:
+            </span>
+            <button
+              type="button"
+              onClick={() => setRegionFilter("all")}
+              className={`rounded-full px-2.5 py-0.5 transition cursor-pointer ${
+                regionFilter === "all"
+                  ? "bg-amber-400/25 font-bold text-amber-100 border border-amber-400/45"
+                  : "border border-white/10 bg-white/[0.03] text-stone-400 hover:text-amber-100"
+              }`}
+            >
+              Todas ({discoveredRegions.length})
+            </button>
+            {discoveredRegions.map((reg) => (
+              <button
+                key={reg}
+                type="button"
+                onClick={() => setRegionFilter(reg)}
+                className={`rounded-full px-2.5 py-0.5 transition cursor-pointer ${
+                  regionFilter === reg
+                    ? "bg-amber-400/25 font-bold text-amber-100 border border-amber-400/45"
+                    : "border border-white/10 bg-white/[0.03] text-stone-400 hover:text-amber-100"
+                }`}
+              >
+                {reg}
+              </button>
+            ))}
+          </div>
+        )}
+
         {/* Body */}
-        {category === "dm" ? (
+        {category === "map" ? (
+          <div className="flex-1 overflow-y-auto p-6">
+            <WorldMapCanvas
+              locations={discoveredLocations}
+              hiddenCount={hiddenLocCount}
+              currentLocation={bundle.campaign.currentLocation}
+              onTravelTo={(dest) => {
+                onInsertAction(`Emprendo viaje por el camino hacia ${dest}.`);
+                onClose();
+              }}
+            />
+          </div>
+        ) : category === "rumors" ? (
+          <div className="flex-1 overflow-y-auto p-6 space-y-4">
+            <div className="border-b border-amber-500/20 pb-3">
+              <h2 className="font-display text-xl font-bold text-[#f4d48c]">
+                Diario de Rumores y Pistas
+              </h2>
+              <p className="mt-0.5 text-xs text-stone-400">
+                Susurros escuchados en tabernas, mercados y caminos. Tú decides si tirar del hilo o ignorarlos.
+              </p>
+            </div>
+            {allRumors.length === 0 ? (
+              <p className="text-xs text-stone-500">
+                Aún no has recogido rumores. Pregunta en tabernas o escucha conversaciones locales.
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {allRumors.map((r, idx) => (
+                  <div
+                    key={idx}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/20 bg-black/35 p-4 text-xs"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-amber-300">{r.location}</span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                            r.heat === 3
+                              ? "bg-rose-500/20 text-rose-200"
+                              : r.heat === 2
+                                ? "bg-amber-500/20 text-amber-200"
+                                : "bg-white/10 text-stone-300"
+                          }`}
+                        >
+                          {r.heat === 3
+                            ? "Notoriedad regional"
+                            : r.heat === 2
+                              ? "En boca de todos"
+                              : "Susurro local"}
+                        </span>
+                      </div>
+                      <p className="italic text-stone-200">“{r.text}”</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onInsertAction(`Investigo el rumor que escuché en ${r.location}: "${r.text}"`);
+                        onClose();
+                      }}
+                      className="brass-pill shrink-0 rounded-xl px-3 py-1.5 text-[11px] font-semibold text-amber-200 hover:brightness-110 cursor-pointer"
+                    >
+                      Investigar pista
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : category === "faerun" ? (
+          <div className="flex-1 overflow-y-auto p-6 space-y-6">
+            <div className="border-b border-amber-500/20 pb-4">
+              <div className="text-[11px] font-bold uppercase tracking-[0.22em] text-amber-300">
+                Enciclopedia Oficial de Faerûn · 5e
+              </div>
+              <h2 className="mt-1 font-display text-2xl font-bold text-[#f4d48c]">
+                Los Reinos Olvidados
+              </h2>
+              <p className="mt-1 text-xs text-stone-300">{FORGOTTEN_REALMS_ERA}</p>
+            </div>
+
+            <div>
+              <h3 className="mb-2.5 font-display text-sm font-bold uppercase tracking-wider text-amber-300">
+                Facciones Canónicas de la Costa de la Espada ({FORGOTTEN_REALMS_FACTIONS.length})
+              </h3>
+              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                {FORGOTTEN_REALMS_FACTIONS.map((f) => (
+                  <div key={f.name} className="rounded-2xl border border-white/10 bg-black/35 p-3.5 text-xs">
+                    <div className="font-display font-bold text-amber-100">{f.name}</div>
+                    <div className="mt-0.5 text-[10px] text-amber-300/80">{f.alignment} · {f.symbol}</div>
+                    <p className="mt-1.5 text-stone-300">{f.goal}</p>
+                    <div className="mt-1.5 text-[10px] text-stone-400">Sede: {f.headquarters}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <h3 className="mb-2.5 font-display text-sm font-bold uppercase tracking-wider text-amber-300">
+                Panteón de Faerûn ({FORGOTTEN_REALMS_DEITIES.length} Deidades)
+              </h3>
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                {FORGOTTEN_REALMS_DEITIES.map((d) => (
+                  <div key={d.name} className="rounded-xl border border-white/10 bg-black/35 p-3 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-display font-bold text-amber-200">{d.name}</span>
+                      <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[9px] text-stone-300">{d.alignment}</span>
+                    </div>
+                    <div className="text-[10px] italic text-stone-400">{d.title}</div>
+                    <p className="mt-1 text-[11px] text-stone-300">{d.portfolio}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-amber-500/20 bg-black/35 p-4 text-xs">
+              <div className="mb-2 font-display text-xs font-bold uppercase tracking-wider text-amber-300">
+                Calendario de Harptos (12 meses de 30 días + 5 fiestas)
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {FORGOTTEN_REALMS_CALENDAR.map((m, idx) => (
+                  <span key={m} className="rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] text-stone-200">
+                    {idx + 1}. {m}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : category === "dm" ? (
           <div className="flex-1 overflow-y-auto p-6">
             <div className="mx-auto max-w-2xl space-y-4">
               <div className="flex items-center gap-2 font-display text-base font-bold text-[#f2d08b]">
@@ -521,69 +787,120 @@ export function CompendiumModal({
                     </div>
                   </div>
 
-                  {/* Statblock & 3-Axis Mind */}
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="rounded-2xl border border-amber-500/20 bg-black/30 p-4">
-                      <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-amber-300">
-                        Ficha de Combate 5e
-                      </div>
-                      <div className="flex flex-wrap gap-3 font-mono text-xs text-stone-200">
-                        <span className="flex items-center gap-1 text-rose-300">
-                          <Heart className="h-3.5 w-3.5" />{" "}
-                          {selectedEntry.data.statblock?.currentHp ?? 11}/
-                          {selectedEntry.data.statblock?.maxHp ?? 11} PG
-                        </span>
-                        <span className="flex items-center gap-1 text-amber-300">
-                          <Shield className="h-3.5 w-3.5" /> CA{" "}
-                          {selectedEntry.data.statblock?.ac ?? 11}
-                        </span>
-                        <span className="flex items-center gap-1">
-                          <Swords className="h-3.5 w-3.5 text-amber-400" /> +
-                          {selectedEntry.data.statblock?.attackBonus ?? 2} (
-                          {selectedEntry.data.statblock?.damageDice ?? "1d6"})
-                        </span>
-                      </div>
-                    </div>
+                  {/* Visual 4-Axis Relationship Meters (❤️ Amor, 🛡️ Lealtad, 👑 Respeto, 💀 Miedo) */}
+                  <NpcRelationshipMeters npc={selectedEntry.data} />
 
-                    <div className="rounded-2xl border border-amber-500/20 bg-black/30 p-4">
-                      <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-amber-300">
-                        Actitud hacia ti
-                      </div>
-                      <div className="grid grid-cols-3 gap-2 text-center font-mono text-xs">
-                        <div className="rounded-lg bg-white/[0.03] py-1.5">
-                          <div className="text-[10px] text-stone-400">Confianza</div>
-                          <div className="font-bold text-emerald-300">
-                            {selectedEntry.data.trust}
-                          </div>
-                        </div>
-                        <div className="rounded-lg bg-white/[0.03] py-1.5">
-                          <div className="text-[10px] text-stone-400">Miedo</div>
-                          <div className="font-bold text-purple-300">
-                            {selectedEntry.data.fear}
-                          </div>
-                        </div>
-                        <div className="rounded-lg bg-white/[0.03] py-1.5">
-                          <div className="text-[10px] text-stone-400">Respeto</div>
-                          <div className="font-bold text-amber-300">
-                            {selectedEntry.data.respect}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
+                  {/* Progressive Knowledge: Combat Stats ONLY revealed after fighting or recruiting! */}
+                  {(() => {
+                    const npc = selectedEntry.data;
+                    const isCompanion = bundle.companions.some(
+                      (c) => c.name.toLowerCase() === npc.name.toLowerCase()
+                    );
+                    const knowsCombat =
+                      npc.statblock?.combatStatsRevealed ||
+                      npc.status === "dead" ||
+                      isCompanion;
+                    const knowsDeep =
+                      npc.statblock?.insightsRevealed ||
+                      isCompanion ||
+                      npc.trust >= 25 ||
+                      (npc.affection ?? 0) >= 25 ||
+                      (npc.memories?.length ?? 0) >= 3;
 
-                  {selectedEntry.data.description && (
-                    <p className="font-prose text-sm leading-relaxed text-stone-200">
-                      {selectedEntry.data.description}
-                    </p>
-                  )}
+                    return (
+                      <>
+                        {knowsCombat ? (
+                          <div className="rounded-2xl border border-amber-500/20 bg-black/30 p-4">
+                            <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-amber-300">
+                              Capacidad de Combate Observada ({npc.statblock?.role || "PNJ"})
+                            </div>
+                            <div className="flex flex-wrap gap-4 font-mono text-xs text-stone-200">
+                              <span className="flex items-center gap-1 text-rose-300">
+                                <Heart className="h-3.5 w-3.5" />{" "}
+                                {npc.statblock?.currentHp ?? 11}/
+                                {npc.statblock?.maxHp ?? 11} PG
+                              </span>
+                              <span className="flex items-center gap-1 text-amber-300">
+                                <Shield className="h-3.5 w-3.5" /> CA{" "}
+                                {npc.statblock?.ac ?? 11}
+                              </span>
+                              <span className="flex items-center gap-1">
+                                <Swords className="h-3.5 w-3.5 text-amber-400" /> +
+                                {npc.statblock?.attackBonus ?? 2} (
+                                {npc.statblock?.damageDice ?? "1d6"})
+                              </span>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="rounded-xl border border-white/10 bg-black/25 px-3.5 py-2.5 text-xs text-stone-400">
+                            🔒 <strong className="text-stone-300">Capacidad de combate desconocida:</strong>{" "}
+                            solo conocerás su fuerza real si luchas a su lado o contra él.
+                          </div>
+                        )}
 
-                  {selectedEntry.data.agenda && (
-                    <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-3 text-xs text-stone-200">
-                      <strong className="text-amber-300">Agenda personal: </strong>
-                      {selectedEntry.data.agenda}
-                    </div>
-                  )}
+                        {npc.statblock?.appearance && (
+                          <div className="rounded-xl border border-white/10 bg-black/25 p-3.5 text-xs">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                              Aspecto que has observado
+                            </div>
+                            <p className="mt-1 text-stone-200">{npc.statblock.appearance}</p>
+                          </div>
+                        )}
+
+                        {knowsDeep ? (
+                          <div className="space-y-3">
+                            {(npc.statblock?.personality ||
+                              npc.statblock?.likes?.length ||
+                              npc.statblock?.dislikes?.length) && (
+                              <div className="grid gap-2.5 rounded-2xl border border-white/10 bg-black/30 p-4 text-xs sm:grid-cols-2">
+                                {npc.statblock?.personality && (
+                                  <div className="sm:col-span-2">
+                                    <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                                      Carácter descubierto
+                                    </div>
+                                    <p className="mt-1 text-stone-200">
+                                      {npc.statblock.personality}
+                                    </p>
+                                  </div>
+                                )}
+                                {npc.statblock?.likes?.length ? (
+                                  <div>
+                                    <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                                      Sabes que valora
+                                    </div>
+                                    <p className="mt-1 text-stone-300">
+                                      {npc.statblock.likes.join(" · ")}
+                                    </p>
+                                  </div>
+                                ) : null}
+                                {npc.statblock?.dislikes?.length ? (
+                                  <div>
+                                    <div className="text-[10px] font-bold uppercase tracking-wider text-rose-300">
+                                      Sabes que detesta
+                                    </div>
+                                    <p className="mt-1 text-stone-300">
+                                      {npc.statblock.dislikes.join(" · ")}
+                                    </p>
+                                  </div>
+                                ) : null}
+                              </div>
+                            )}
+                            {npc.agenda && (
+                              <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-3 text-xs text-stone-200">
+                                <strong className="text-amber-300">Intenciones descubiertas: </strong>
+                                {npc.agenda}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="rounded-xl border border-white/10 bg-black/25 px-3.5 py-2.5 text-xs text-stone-400">
+                            🔒 <strong className="text-stone-300">Motivos y carácter ocultos:</strong>{" "}
+                            trata más con {npc.name}, gana su confianza o usa Perspicacia para descubrir qué busca realmente.
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
 
                   {/* Individual Memories */}
                   <div className="space-y-2">
@@ -690,6 +1007,131 @@ export function CompendiumModal({
                           {loc.description}
                         </p>
                       )}
+
+                      {(loc.governor || loc.economy || loc.connectedTo?.length) && (
+                        <div className="grid gap-2.5 rounded-2xl border border-white/10 bg-black/30 p-4 text-xs sm:grid-cols-2">
+                          {loc.governor && (
+                            <div>
+                              <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                                Gobernador / Autoridad
+                              </div>
+                              <p className="mt-1 text-stone-200">{loc.governor}</p>
+                            </div>
+                          )}
+                          {loc.economy && (
+                            <div>
+                              <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                                Economía local
+                              </div>
+                              <p className="mt-1 text-stone-200">{loc.economy}</p>
+                            </div>
+                          )}
+                          {loc.connectedTo?.length ? (
+                            <div className="sm:col-span-2">
+                              <div className="text-[10px] font-bold uppercase tracking-wider text-sky-300">
+                                Rutas cercanas
+                              </div>
+                              <p className="mt-1 text-stone-300">
+                                {loc.connectedTo.join(" · ")}
+                              </p>
+                            </div>
+                          ) : null}
+                        </div>
+                      )}
+
+                      {loc.shopItems?.length ? (
+                        <div className="space-y-2.5 rounded-2xl border border-amber-500/25 bg-black/35 p-4">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="text-xs font-semibold uppercase tracking-wider text-amber-300">
+                              🪙 Mercado Local ({mods.priceLabel})
+                            </div>
+                            <span className="font-mono text-xs text-amber-200">
+                              Tu oro: <strong>{bundle.character.gold} po</strong>
+                            </span>
+                          </div>
+                          {loc.name.toLowerCase() !== bundle.campaign.currentLocation.toLowerCase() && (
+                            <p className="text-[11px] text-stone-400">
+                              Debes viajar a {loc.name} para comprar o vender en este mercado.
+                            </p>
+                          )}
+                          <div className="grid gap-1.5 sm:grid-cols-2">
+                            {loc.shopItems.map((item, idx) => {
+                              const adjPrice = Math.max(1, Math.round(item.priceGold * mods.priceMultiplier));
+                              const isHere =
+                                loc.name.toLowerCase() === bundle.campaign.currentLocation.toLowerCase();
+                              const canAfford = bundle.character.gold >= adjPrice;
+                              return (
+                                <div
+                                  key={idx}
+                                  className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-xs"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="truncate font-semibold text-stone-100">{item.name}</div>
+                                    {item.note && (
+                                      <div className="truncate text-[10px] text-stone-400">{item.note}</div>
+                                    )}
+                                  </div>
+                                  {isHere && onBuyItem ? (
+                                    <button
+                                      type="button"
+                                      disabled={busy || !canAfford}
+                                      onClick={() => {
+                                        sfxAudio.playCoins();
+                                        onBuyItem(item.name, adjPrice, item.note);
+                                      }}
+                                      className="shrink-0 rounded-lg border border-amber-400/45 bg-amber-500/20 px-2.5 py-1 font-mono text-[11px] font-bold text-amber-200 hover:bg-amber-500/30 disabled:opacity-35 cursor-pointer"
+                                    >
+                                      {adjPrice} po
+                                    </button>
+                                  ) : (
+                                    <span className="shrink-0 font-mono font-bold text-amber-300">
+                                      {adjPrice} po
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          {/* Sell from Backpack when at this city */}
+                          {loc.name.toLowerCase() === bundle.campaign.currentLocation.toLowerCase() &&
+                            onSellItem &&
+                            bundle.character.inventory.some((i) => !i.equipped && i.type !== "quest") && (
+                              <div className="border-t border-white/10 pt-2.5">
+                                <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-stone-400">
+                                  Vender de tu mochila (objetos no equipados)
+                                </div>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {bundle.character.inventory
+                                    .filter((i) => !i.equipped && i.type !== "quest")
+                                    .map((i) => {
+                                      const sellVal = Math.max(
+                                        2,
+                                        Math.round(
+                                          (i.type === "armor" ? 20 : i.type === "weapon" ? 12 : i.type === "consumable" ? 18 : 6) /
+                                            Math.max(0.7, mods.priceMultiplier)
+                                        )
+                                      );
+                                      return (
+                                        <button
+                                          key={i.id}
+                                          type="button"
+                                          disabled={busy}
+                                          onClick={() => {
+                                            sfxAudio.playCoins();
+                                            onSellItem(i.id, sellVal);
+                                          }}
+                                          className="rounded-lg border border-emerald-400/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] text-emerald-200 hover:bg-emerald-500/20 cursor-pointer"
+                                        >
+                                          Vender {i.name} (+{sellVal} po)
+                                        </button>
+                                      );
+                                    })}
+                                </div>
+                              </div>
+                            )}
+                        </div>
+                      ) : null}
 
                       {loc.rumors?.length > 0 && (
                         <div className="space-y-2">

@@ -25,11 +25,14 @@ import {
 } from "@/lib/rules";
 import { simulateWorldTick } from "@/lib/simulation";
 import {
+  AbilityKey,
   ActionEconomy,
   CampaignLethality,
   CampaignTone,
   CombatZone,
   ContentRating,
+  InventoryItem,
+  Spell,
 } from "@/types/game";
 
 export async function GET(
@@ -71,8 +74,17 @@ export async function PATCH(
       | "combat_stance"
       | "combat_toggle_pip"
       | "combat_end_manual"
-      | "create_chapter_summary";
+      | "create_chapter_summary"
+      | "buy_item"
+      | "sell_item"
+      | "level_up";
     itemId?: string;
+    itemName?: string;
+    priceGold?: number;
+    note?: string;
+    hpGain?: number;
+    abilityIncrease?: AbilityKey;
+    newSpell?: Omit<Spell, "id">;
     restType?: "short" | "long";
     tone?: CampaignTone;
     lethality?: CampaignLethality;
@@ -116,6 +128,133 @@ export async function PATCH(
         { stateChanges: patched.log }
       );
     }
+  } else if (body.action === "buy_item" && body.itemName && typeof body.priceGold === "number") {
+    const cost = Math.max(0, Math.round(body.priceGold));
+    if (bundle.character.gold < cost) {
+      return NextResponse.json(
+        { error: `No tienes suficiente oro (${bundle.character.gold} po disponibles, cuesta ${cost} po).` },
+        { status: 400 }
+      );
+    }
+    saveCampaignSnapshot(id, `Antes de comprar ${body.itemName}`);
+    const nextChar = structuredClone(bundle.character);
+    nextChar.gold -= cost;
+    const lower = body.itemName.toLowerCase();
+    const isPotion = /poci[oó]n|elixir|ant[ií]doto|ung[uü]ento/.test(lower);
+    const isWeapon = /espada|arco|ballesta|daga|hacha|estoque|cimitarra|maza|lanza|bast[oó]n/.test(lower);
+    const isArmor = /armadura|cota|escudo|placas|cuero/.test(lower);
+
+    const existing = nextChar.inventory.find(
+      (i) => i.name.toLowerCase() === body.itemName!.toLowerCase()
+    );
+    if (existing) {
+      existing.quantity += 1;
+    } else {
+      const newItem: InventoryItem = {
+        id: crypto.randomUUID(),
+        name: body.itemName,
+        type: isPotion ? "consumable" : isWeapon ? "weapon" : isArmor ? "armor" : "misc",
+        quantity: 1,
+        equipped: false,
+        description: body.note || `Comprado en ${bundle.campaign.currentLocation}.`,
+        ...(isPotion
+          ? { effect: lower.includes("superior") ? "heal:4d4+4" : "heal:2d4+2" }
+          : {}),
+        ...(isWeapon
+          ? {
+              damageDice: /mandoble|hacha de guerra/.test(lower)
+                ? "1d10"
+                : /daga/.test(lower)
+                  ? "1d4"
+                  : "1d8",
+              damageType: /arco|ballesta|estoque|daga/.test(lower) ? "perforante" : "cortante",
+              attackAbility: /arco|ballesta|estoque|daga|cimitarra/.test(lower) ? "dex" : "str",
+            }
+          : {}),
+        ...(isArmor
+          ? lower.includes("escudo")
+            ? { acBonus: 2 }
+            : { acBase: lower.includes("placas") ? 18 : lower.includes("malla") ? 16 : 12, maxDexBonus: lower.includes("placas") || lower.includes("malla") ? 0 : null }
+          : {}),
+      };
+      nextChar.inventory.push(newItem);
+    }
+    saveCharacter(nextChar);
+    addMessage(
+      id,
+      "system",
+      `🪙 Compras **${body.itemName}** por **${cost} po** en el mercado local (Oro restante: ${nextChar.gold} po).`,
+      { stateChanges: [`-${cost} po`, `+ ${body.itemName}`] }
+    );
+  } else if (body.action === "sell_item" && body.itemId && typeof body.priceGold === "number") {
+    const nextChar = structuredClone(bundle.character);
+    const idx = nextChar.inventory.findIndex((i) => i.id === body.itemId);
+    if (idx >= 0) {
+      saveCampaignSnapshot(id, "Antes de vender objeto");
+      const item = nextChar.inventory[idx];
+      const gain = Math.max(1, Math.round(body.priceGold));
+      if (item.quantity > 1) {
+        item.quantity -= 1;
+      } else {
+        nextChar.inventory.splice(idx, 1);
+      }
+      nextChar.gold += gain;
+      nextChar.ac = calculateArmorClass(nextChar);
+      saveCharacter(nextChar);
+      addMessage(
+        id,
+        "system",
+        `🪙 Vendes **${item.name}** por **+${gain} po** (Oro total: ${nextChar.gold} po).`,
+        { stateChanges: [`+${gain} po`, `- ${item.name}`] }
+      );
+    }
+  } else if (body.action === "level_up") {
+    saveCampaignSnapshot(id, `Antes de subir a nivel ${bundle.character.level + 1}`);
+    const nextChar = structuredClone(bundle.character);
+    nextChar.level += 1;
+    const hpGain = Math.max(1, Math.round(body.hpGain ?? Math.ceil(nextChar.hitDieType / 2) + 1));
+    nextChar.maxHp += hpGain;
+    nextChar.currentHp += hpGain;
+    nextChar.hitDiceMax = nextChar.level;
+    nextChar.hitDiceCurrent = Math.min(nextChar.level, nextChar.hitDiceCurrent + 1);
+
+    const changes: string[] = [`⭐ Nivel ${nextChar.level}`, `+${hpGain} PG Máx`];
+
+    if (body.abilityIncrease && nextChar.abilities[body.abilityIncrease] !== undefined) {
+      nextChar.abilities[body.abilityIncrease] = Math.min(
+        20,
+        nextChar.abilities[body.abilityIncrease] + 2
+      );
+      changes.push(`+2 ${body.abilityIncrease.toUpperCase()}`);
+    }
+
+    // Grant spell slot progression for spellcasters
+    if (nextChar.spellcastingAbility || Object.keys(nextChar.spellSlots).length > 0) {
+      const slotLevel = nextChar.level >= 5 ? "3" : nextChar.level >= 3 ? "2" : "1";
+      const curSlot = nextChar.spellSlots[slotLevel] || { max: 0, current: 0 };
+      nextChar.spellSlots[slotLevel] = {
+        max: curSlot.max + 1,
+        current: curSlot.current + 1,
+      };
+      changes.push(`+1 Espacio de Conjuro Nv.${slotLevel}`);
+    }
+
+    if (body.newSpell?.name) {
+      nextChar.spells.push({
+        ...body.newSpell,
+        id: crypto.randomUUID(),
+      });
+      changes.push(`Nuevo conjuro: ${body.newSpell.name}`);
+    }
+
+    nextChar.ac = calculateArmorClass(nextChar);
+    saveCharacter(nextChar);
+    addMessage(
+      id,
+      "system",
+      `🎉 **¡${nextChar.name} alcanza el Nivel ${nextChar.level}!** (${changes.join(" · ")})`,
+      { stateChanges: changes }
+    );
   } else if (body.action === "rest" && body.restType) {
     saveCampaignSnapshot(id, `Antes de descanso ${body.restType}`);
     const patched = applyCharacterPatch(bundle.character, {

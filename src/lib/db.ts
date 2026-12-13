@@ -208,6 +208,7 @@ function initDb(): DatabaseSync {
 
   // Safe, idempotent migrations for Milestone 2 (NPC minds/statblocks + living settlements)
   ensureColumn(db, "npcs", "trust", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "npcs", "affection", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "npcs", "fear", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "npcs", "respect", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "npcs", "agenda", "TEXT NOT NULL DEFAULT ''");
@@ -221,6 +222,11 @@ function initDb(): DatabaseSync {
   ensureColumn(db, "locations", "reputation", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "locations", "factions_json", "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn(db, "locations", "rumors_json", "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn(db, "locations", "governor", "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "locations", "economy", "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "locations", "shop_items_json", "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn(db, "locations", "connected_to_json", "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn(db, "locations", "discovered", "INTEGER NOT NULL DEFAULT 1");
 
   return db;
 }
@@ -433,13 +439,7 @@ export function createCampaignWithCharacter(params: {
     crypto.randomUUID(),
     params.campaign.id,
     params.openingMessage,
-    JSON.stringify({
-      suggestedActions: [
-        "Observar el entorno y a la gente cercana",
-        "Hablar con alguien local para conseguir rumores",
-        "Revisar mi equipo y buscar oportunidades",
-      ],
-    }),
+    JSON.stringify({}),
     now
   );
 
@@ -513,6 +513,7 @@ export function getCampaignBundle(campaignId: string): CampaignBundle | null {
       title: String(r.title),
       disposition: Number(r.disposition),
       trust: Number(r.trust ?? 0),
+      affection: Number(r.affection ?? 0),
       fear: Number(r.fear ?? 0),
       respect: Number(r.respect ?? 0),
       status: r.status as NpcRecord["status"],
@@ -541,6 +542,11 @@ export function getCampaignBundle(campaignId: string): CampaignBundle | null {
       dangerLevel: r.danger_level as LocationRecord["dangerLevel"],
       description: String(r.description),
       populationSize: String(r.population_size ?? "Asentamiento local"),
+      governor: String(r.governor ?? "") || undefined,
+      economy: String(r.economy ?? "") || undefined,
+      shopItems: parseJsonSafe<LocationRecord["shopItems"]>(r.shop_items_json, []),
+      connectedTo: parseJsonSafe<string[]>(r.connected_to_json, []),
+      discovered: r.discovered === undefined || r.discovered === null ? true : Boolean(r.discovered),
       orderLevel: Number(r.order_level ?? 55),
       prosperity: Number(r.prosperity ?? 50),
       guardAlert: Number(r.guard_alert ?? 15),
@@ -699,6 +705,19 @@ export function addChapter(
   };
 }
 
+export function updateChapter(
+  chapterId: string,
+  patch: { title?: string; summary?: string }
+): void {
+  const db = getDb();
+  if (patch.title !== undefined) {
+    db.prepare("UPDATE chapters SET title = ? WHERE id = ?").run(patch.title, chapterId);
+  }
+  if (patch.summary !== undefined) {
+    db.prepare("UPDATE chapters SET summary = ? WHERE id = ?").run(patch.summary, chapterId);
+  }
+}
+
 export function searchCampaignMemoryFTS(
   campaignId: string,
   queryText: string,
@@ -740,10 +759,20 @@ export function saveCampaignSnapshot(campaignId: string, label = "Turno"): void 
   const db = getDb();
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
+  // Messages are append-only, so instead of copying the whole chronicle into every snapshot (25 copies
+  // of an ever-growing history) we store only the rowid of the last message and trim back to it on undo.
+  const maxRow = db
+    .prepare("SELECT MAX(rowid) AS maxRowid FROM messages WHERE campaign_id = ?")
+    .get(campaignId) as { maxRowid: number | null } | undefined;
+  const lightBundle: CampaignBundle & { messagesMaxRowid?: number } = {
+    ...bundle,
+    messages: [],
+    messagesMaxRowid: Number(maxRow?.maxRowid ?? 0),
+  };
   db.prepare(
     `INSERT INTO snapshots (id, campaign_id, label, bundle_json, created_at)
      VALUES (?, ?, ?, ?, ?)`
-  ).run(id, campaignId, label, JSON.stringify(bundle), now);
+  ).run(id, campaignId, label, JSON.stringify(lightBundle), now);
 
   // Keep only the latest 25 snapshots per campaign
   db.prepare(
@@ -770,8 +799,9 @@ export function restoreLatestSnapshot(campaignId: string): {
 
   if (!snap) return { restored: false };
 
-  const b = JSON.parse(snap.bundle_json) as CampaignBundle;
+  const b = JSON.parse(snap.bundle_json) as CampaignBundle & { messagesMaxRowid?: number };
   const now = new Date().toISOString();
+  const isLightSnapshot = typeof b.messagesMaxRowid === "number";
 
   db.exec("BEGIN;");
   try {
@@ -814,13 +844,31 @@ export function restoreLatestSnapshot(campaignId: string): {
       );
     }
 
-    db.prepare("DELETE FROM messages WHERE campaign_id = ?").run(campaignId);
-    try {
-      db.prepare("DELETE FROM messages_fts WHERE campaign_id = ?").run(campaignId);
-    } catch {
-      // FTS5 optional
+    if (isLightSnapshot) {
+      // Light snapshot: drop only the messages written after it was taken.
+      const newer = db
+        .prepare("SELECT id FROM messages WHERE campaign_id = ? AND rowid > ?")
+        .all(campaignId, b.messagesMaxRowid!) as Array<{ id: string }>;
+      for (const row of newer) {
+        try {
+          db.prepare("DELETE FROM messages_fts WHERE message_id = ?").run(row.id);
+        } catch {
+          // FTS5 optional
+        }
+      }
+      db.prepare("DELETE FROM messages WHERE campaign_id = ? AND rowid > ?").run(
+        campaignId,
+        b.messagesMaxRowid!
+      );
+    } else {
+      db.prepare("DELETE FROM messages WHERE campaign_id = ?").run(campaignId);
+      try {
+        db.prepare("DELETE FROM messages_fts WHERE campaign_id = ?").run(campaignId);
+      } catch {
+        // FTS5 optional
+      }
     }
-    for (const msg of b.messages || []) {
+    for (const msg of isLightSnapshot ? [] : b.messages || []) {
       db.prepare(
         `INSERT INTO messages (id, campaign_id, role, content, metadata_json, created_at)
          VALUES (?, ?, ?, ?, ?, ?)`
@@ -976,6 +1024,7 @@ export function upsertNpc(
     dispositionDelta?: number;
     disposition?: number;
     trustDelta?: number;
+    affectionDelta?: number;
     fearDelta?: number;
     respectDelta?: number;
     status?: NpcRecord["status"];
@@ -1002,6 +1051,7 @@ export function upsertNpc(
     const prevRespect = Number(existing.respect ?? 0);
 
     const nextTrust = clamp(prevTrust + (npc.trustDelta ?? npc.dispositionDelta ?? 0), -100, 100);
+    const nextAffection = clamp(Number(existing.affection ?? 0) + (npc.affectionDelta ?? 0), 0, 100);
     const nextFear = clamp(prevFear + (npc.fearDelta ?? 0), 0, 100);
     const nextRespect = clamp(prevRespect + (npc.respectDelta ?? 0), -100, 100);
     const nextDisp = clamp(
@@ -1034,7 +1084,7 @@ export function upsertNpc(
 
     db.prepare(
       `UPDATE npcs SET
-        title = ?, disposition = ?, trust = ?, fear = ?, respect = ?,
+        title = ?, disposition = ?, trust = ?, affection = ?, fear = ?, respect = ?,
         status = ?, location = ?, description = ?, agenda = ?, secrets = ?,
         statblock_json = ?, memories_json = ?, updated_at = ?
        WHERE id = ?`
@@ -1042,6 +1092,7 @@ export function upsertNpc(
       npc.title || String(existing.title),
       nextDisp,
       nextTrust,
+      nextAffection,
       nextFear,
       nextRespect,
       npc.status || String(existing.status),
@@ -1061,6 +1112,7 @@ export function upsertNpc(
       title: npc.title || String(existing.title),
       disposition: nextDisp,
       trust: nextTrust,
+      affection: nextAffection,
       fear: nextFear,
       respect: nextRespect,
       status: (npc.status || String(existing.status)) as NpcRecord["status"],
@@ -1077,6 +1129,7 @@ export function upsertNpc(
   const id = crypto.randomUUID();
   const disp = clamp(npc.disposition ?? npc.dispositionDelta ?? npc.trustDelta ?? 0, -100, 100);
   const trust = clamp(npc.trustDelta ?? npc.dispositionDelta ?? 0, -100, 100);
+  const affection = clamp(npc.affectionDelta ?? 0, 0, 100);
   const fear = clamp(npc.fearDelta ?? 0, 0, 100);
   const respect = clamp(npc.respectDelta ?? 0, -100, 100);
   const statblock: NpcStatblock = {
@@ -1096,9 +1149,9 @@ export function upsertNpc(
 
   db.prepare(
     `INSERT INTO npcs (
-      id, campaign_id, name, title, disposition, trust, fear, respect,
+      id, campaign_id, name, title, disposition, trust, affection, fear, respect,
       status, location, description, agenda, secrets, statblock_json, memories_json, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     id,
     campaignId,
@@ -1106,6 +1159,7 @@ export function upsertNpc(
     npc.title || "Desconocido",
     disp,
     trust,
+    affection,
     fear,
     respect,
     npc.status || "alive",
@@ -1206,6 +1260,11 @@ export function upsertLocation(
     dangerLevel?: LocationRecord["dangerLevel"];
     description?: string;
     populationSize?: string;
+    governor?: string;
+    economy?: string;
+    shopItems?: LocationRecord["shopItems"];
+    connectedTo?: string[];
+    discovered?: boolean;
     orderDelta?: number;
     prosperityDelta?: number;
     guardAlertDelta?: number;
@@ -1241,9 +1300,23 @@ export function upsertLocation(
       });
     }
 
+    const nextGovernor = loc.governor ?? String(existing.governor ?? "");
+    const nextEconomy = loc.economy ?? String(existing.economy ?? "");
+    const prevShop = parseJsonSafe<LocationRecord["shopItems"]>(existing.shop_items_json, []);
+    const nextShop = loc.shopItems && loc.shopItems.length > 0 ? loc.shopItems : prevShop;
+    const prevConn = parseJsonSafe<string[]>(existing.connected_to_json, []);
+    const nextConn = loc.connectedTo?.length
+      ? Array.from(new Set([...prevConn, ...loc.connectedTo]))
+      : prevConn;
+    const nextDiscovered =
+      typeof loc.discovered === "boolean"
+        ? loc.discovered || Boolean(existing.discovered)
+        : Boolean(existing.discovered ?? 1);
+
     db.prepare(
       `UPDATE locations SET
         region = ?, danger_level = ?, description = ?, population_size = ?,
+        governor = ?, economy = ?, shop_items_json = ?, connected_to_json = ?, discovered = ?,
         order_level = ?, prosperity = ?, guard_alert = ?, reputation = ?,
         factions_json = ?, rumors_json = ?, updated_at = ?
        WHERE id = ?`
@@ -1252,6 +1325,11 @@ export function upsertLocation(
       loc.dangerLevel || String(existing.danger_level),
       loc.description || String(existing.description),
       loc.populationSize || String(existing.population_size ?? "Asentamiento local"),
+      nextGovernor,
+      nextEconomy,
+      JSON.stringify(nextShop || []),
+      JSON.stringify(nextConn),
+      nextDiscovered ? 1 : 0,
       nextOrder,
       nextProsp,
       nextAlert,
@@ -1271,9 +1349,10 @@ export function upsertLocation(
   db.prepare(
     `INSERT INTO locations (
       id, campaign_id, name, region, danger_level, description,
-      population_size, order_level, prosperity, guard_alert, reputation,
+      population_size, governor, economy, shop_items_json, connected_to_json, discovered,
+      order_level, prosperity, guard_alert, reputation,
       factions_json, rumors_json, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     crypto.randomUUID(),
     campaignId,
@@ -1282,6 +1361,11 @@ export function upsertLocation(
     loc.dangerLevel || "medium",
     loc.description || "",
     loc.populationSize || "Asentamiento local",
+    loc.governor || "",
+    loc.economy || "",
+    JSON.stringify(loc.shopItems || []),
+    JSON.stringify(loc.connectedTo || []),
+    loc.discovered === false ? 0 : 1,
     clamp(55 + (loc.orderDelta ?? 0), 0, 100),
     clamp(50 + (loc.prosperityDelta ?? 0), 0, 100),
     clamp(15 + (loc.guardAlertDelta ?? 0), 0, 100),

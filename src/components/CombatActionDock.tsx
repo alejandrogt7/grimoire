@@ -1,27 +1,35 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import {
+  ArrowLeftRight,
   EyeOff,
   FastForward,
   Flame,
   FlaskConical,
   Footprints,
+  Hand,
   Heart,
   Shield,
+  Sparkles,
   Swords,
   Wind,
 } from "lucide-react";
 import { getWeaponRangeInfo, tileDistanceFt } from "@/lib/battlemap";
 import { isPlayerTurnActive, normalizeEconomy } from "@/lib/combatEngine";
-import { Character, CombatState } from "@/types/game";
+import { Character, CombatState, Spell } from "@/types/game";
 
 interface CombatActionDockProps {
   combat: CombatState;
   character: Character;
   selectedTargetId: string | null;
+  activeSpell: Spell | null;
+  shoveMode: boolean;
   disabled: boolean;
   onWeaponAttack: (targetId?: string, reckless?: boolean) => void;
+  onSwapWeapon: (weaponId: string) => void;
+  onToggleShoveMode: () => void;
+  onSelectSpell: (spell: Spell | null) => void;
   onCombatMove: (
     move: "dodge" | "disengage" | "dash" | "hide" | "second_wind" | "rage" | "potion"
   ) => void;
@@ -33,12 +41,19 @@ export function CombatActionDock({
   combat,
   character,
   selectedTargetId,
+  activeSpell,
+  shoveMode,
   disabled,
   onWeaponAttack,
+  onSwapWeapon,
+  onToggleShoveMode,
+  onSelectSpell,
   onCombatMove,
   onToggleCover,
   onEndTurn,
 }: CombatActionDockProps) {
+  const [spellsOpen, setSpellsOpen] = useState(false);
+
   const livingEnemies = useMemo(
     () => combat.combatants.filter((c) => c.kind === "enemy" && c.currentHp > 0),
     [combat.combatants]
@@ -52,6 +67,11 @@ export function CombatActionDock({
     return livingEnemies[0] || null;
   }, [livingEnemies, selectedTargetId]);
 
+  const weapons = useMemo(
+    () => character.inventory.filter((i) => i.type === "weapon"),
+    [character.inventory]
+  );
+
   if (!combat.active) return null;
 
   const econ = normalizeEconomy(combat.actionEconomy, character.speed || 30);
@@ -59,7 +79,7 @@ export function CombatActionDock({
   const locked = disabled || !myTurn;
 
   const playerUnit = combat.combatants.find((c) => c.kind === "player");
-  const weapon = character.inventory.find((i) => i.type === "weapon" && i.equipped);
+  const weapon = weapons.find((i) => i.equipped) || weapons[0];
   const weaponName = weapon?.name || "Arma";
   const weaponRange = getWeaponRangeInfo(weapon);
   const hasGridCoords =
@@ -85,12 +105,22 @@ export function CombatActionDock({
   const isRogue = cls.includes("pícaro") || cls.includes("picaro");
   const isFighter = cls.includes("guerrero");
   const isBarbarian = cls.includes("bárbaro") || cls.includes("barbaro");
+  const hasSpells = character.spells.length > 0;
 
-  const turnCompleteHint = econ.actionUsed && (econ.bonusActionUsed || (!isRogue && !isFighter && !isBarbarian && !hasPotion));
+  const turnCompleteHint =
+    econ.actionUsed &&
+    (econ.bonusActionUsed || (!isRogue && !isFighter && !isBarbarian && !hasPotion));
+
+  const cycleWeapon = () => {
+    if (weapons.length <= 1) return;
+    const curIdx = weapons.findIndex((w) => w.id === weapon?.id);
+    const next = weapons[(curIdx + 1) % weapons.length];
+    if (next) onSwapWeapon(next.id);
+  };
 
   return (
-    <div className="liquid-glass mx-auto mb-2.5 w-full max-w-3xl rounded-2xl border-amber-400/35 px-3.5 py-2.5">
-      {/* Row 1: Strict Enforced 5e Action Economy Orbs + End Turn */}
+    <div className="liquid-glass mx-auto mb-2.5 w-full max-w-4xl rounded-2xl border-amber-400/35 px-3.5 py-2.5">
+      {/* Row 1: Strict Enforced 5e Action Economy Orbs + Weapon Quick-Swap + End Turn */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-400/15 pb-2">
         <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
           <span
@@ -129,6 +159,19 @@ export function CombatActionDock({
           >
             ⚡ Reac {econ.reactionUsed ? "0" : "1"}
           </span>
+
+          {weapons.length > 1 && (
+            <button
+              type="button"
+              disabled={locked}
+              onClick={cycleWeapon}
+              title="Cambiar de arma rápido (acción gratuita)"
+              className="inline-flex items-center gap-1 rounded-lg border border-amber-400/35 bg-white/[0.04] px-2 py-0.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/20 disabled:opacity-35 cursor-pointer"
+            >
+              <ArrowLeftRight className="h-3 w-3" />
+              {weaponName}
+            </button>
+          )}
         </div>
 
         <button
@@ -146,7 +189,38 @@ export function CombatActionDock({
         </button>
       </div>
 
-      {/* Row 2: Action & Bonus Buttons (Physically Disabled Once Spent!) */}
+      {/* Optional Expandable BG3 Spell Hotbar */}
+      {hasSpells && spellsOpen && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 rounded-xl border border-purple-400/30 bg-purple-950/25 p-2">
+          {character.spells.map((sp) => {
+            const slot = sp.level > 0 ? character.spellSlots[String(sp.level)] : null;
+            const outOfSlots = sp.level > 0 && (!slot || slot.current <= 0);
+            const isActive = activeSpell?.id === sp.id;
+            return (
+              <button
+                key={sp.id}
+                type="button"
+                disabled={locked || econ.actionUsed || outOfSlots}
+                onClick={() => onSelectSpell(isActive ? null : sp)}
+                title={`${sp.name} (Nv.${sp.level} · ${sp.range}${sp.damageDice ? ` · ${sp.damageDice}` : ""}) — ${sp.description}`}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-semibold transition cursor-pointer disabled:opacity-30 ${
+                  isActive
+                    ? "border-orange-400 bg-orange-500/30 text-amber-100 shadow-lg"
+                    : "border-purple-400/40 bg-purple-500/15 text-purple-100 hover:bg-purple-500/25"
+                }`}
+              >
+                <Sparkles className="h-3 w-3 text-purple-300" />
+                <span>{sp.name}</span>
+                <span className="rounded bg-black/45 px-1 font-mono text-[9px] text-amber-200">
+                  {sp.level === 0 ? "Truco" : `Nv.${sp.level} (${slot?.current ?? 0})`}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Row 2: BG3 Action & Bonus Buttons */}
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
         {activeTarget && (
           <button
@@ -157,8 +231,8 @@ export function CombatActionDock({
               econ.actionUsed
                 ? "Acción ya gastada este turno"
                 : !targetInRange && targetDistFt !== null
-                  ? `${activeTarget.name} está a ${targetDistFt} pies (tu ${weaponName} alcanza ${maxWeaponFt} pies). Haz clic en una casilla azul del tablero 3D para acercarte.`
-                  : `Ataque directo 3D con ${weaponName} contra ${activeTarget.name} (CA ${activeTarget.ac}${targetDistFt !== null ? ` · ${targetDistFt} pies` : ""})`
+                  ? `${activeTarget.name} está a ${targetDistFt} pies (tu ${weaponName} alcanza ${maxWeaponFt} pies). Haz clic en una casilla azul del tablero para acercarte.`
+                  : `Atacar con ${weaponName} contra ${activeTarget.name} (CA ${activeTarget.ac}${targetDistFt !== null ? ` · ${targetDistFt} pies` : ""})`
             }
             className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer ${
               targetInRange
@@ -184,6 +258,37 @@ export function CombatActionDock({
             </span>
           </button>
         )}
+
+        {hasSpells && (
+          <button
+            type="button"
+            disabled={locked || econ.actionUsed}
+            onClick={() => setSpellsOpen((v) => !v)}
+            title="Lanzar conjuros con plantilla táctica en el tablero 2D"
+            className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer disabled:opacity-30 ${
+              spellsOpen || activeSpell
+                ? "border-purple-400 bg-purple-500/30 text-purple-100"
+                : "border-purple-400/40 bg-purple-500/15 text-purple-200 hover:bg-purple-500/25"
+            }`}
+          >
+            <Sparkles className="h-3.5 w-3.5" /> Conjuros ({character.spells.length})
+          </button>
+        )}
+
+        <button
+          type="button"
+          disabled={locked || econ.actionUsed}
+          onClick={onToggleShoveMode}
+          title="Empujar (Atletismo): empuja a un enemigo adyacente 5 pies hacia atrás (¡o hacia fuego/obstáculos!)"
+          className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition cursor-pointer disabled:opacity-30 ${
+            shoveMode
+              ? "border-amber-400 bg-amber-500/30 text-amber-100"
+              : "border-amber-400/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
+          }`}
+        >
+          <Hand className="h-3.5 w-3.5" /> Empujar
+          <span className="rounded bg-black/40 px-1 font-mono text-[9px]">ACC</span>
+        </button>
 
         {isBarbarian && activeTarget && (
           <button
@@ -239,7 +344,7 @@ export function CombatActionDock({
           type="button"
           disabled={locked || (isRogue ? econ.bonusActionUsed : econ.actionUsed)}
           onClick={() => onCombatMove("hide")}
-          title="Ocultarse (Sigilo 3D): si superas CD 12 ganas Oculto (Ventaja en tu próximo ataque)"
+          title="Ocultarse (Sigilo): si superas CD 12 ganas Oculto (Ventaja en tu próximo ataque)"
           className="inline-flex items-center gap-1 rounded-xl border border-purple-400/40 bg-purple-500/15 px-2.5 py-1.5 text-xs font-medium text-purple-200 hover:bg-purple-500/25 disabled:cursor-not-allowed disabled:opacity-30 cursor-pointer"
         >
           <EyeOff className="h-3.5 w-3.5" /> Ocultarse
@@ -298,7 +403,7 @@ export function CombatActionDock({
               : "border-white/15 bg-black/30 text-stone-300 hover:border-amber-400/40"
           }`}
         >
-          🧱 Cobertura
+          🧱 Cobertura {playerUnit?.cover ? "✓" : ""}
         </button>
       </div>
     </div>

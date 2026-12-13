@@ -177,12 +177,22 @@ export interface BattlemapProp {
   label?: string;
 }
 
+export type BattlemapSurfaceType = "fire" | "grease" | "water" | "difficult" | "blood";
+
+export interface BattlemapSurface {
+  id: string;
+  type: BattlemapSurfaceType;
+  x: number;
+  y: number;
+}
+
 export interface BattlemapState {
   biome: BattlemapBiome;
   cols: number;
   rows: number;
   tileSizeFt: number; // 5 ft standard D&D 5e
   props: BattlemapProp[];
+  surfaces?: BattlemapSurface[];
   floorImageUrl?: string;
   title?: string;
 }
@@ -280,6 +290,27 @@ export interface NpcStatblock {
   attackBonus: number;
   damageDice: string;
   role: string;
+  /** Physical appearance of this NPC */
+  appearance?: string;
+  /** Core personality traits & mannerisms */
+  personality?: string;
+  /** What this NPC likes / responds well to */
+  likes?: string[];
+  /** What this NPC dislikes / offends them */
+  dislikes?: string[];
+  /** Personal side-quest hook (especially for recruitable companions) */
+  personalQuest?: string;
+  /** Real objective contents carried by this NPC (empty array = nothing of value!) */
+  pockets?: string[];
+  /** Whether this NPC could potentially join the player as a companion */
+  recruitable?: boolean;
+  /** Narrative archetype in the forged world */
+  archetype?: "antagonist" | "companion_candidate" | "faction_leader" | "local" | "wanderer";
+  /** Fog of Discovery: false until the player meets or hears of them */
+  discovered?: boolean;
+  /** Progressive knowledge: true once player fought them, recruited them, or uncovered deeper info */
+  insightsRevealed?: boolean;
+  combatStatsRevealed?: boolean;
   tokenModelUrl?: string;
   tokenImageUrl?: string;
 }
@@ -296,7 +327,8 @@ export interface NpcRecord {
   name: string;
   title: string;
   disposition: number; // -100 hostile to +100 loyal (overall)
-  trust: number; // -100 to +100
+  trust: number; // -100 to +100 (Lealtad / Confianza)
+  affection?: number; // 0 to 100 (Amor / Afecto)
   fear: number; // 0 to 100
   respect: number; // -100 to +100
   status: "alive" | "dead" | "missing" | "unknown";
@@ -313,7 +345,7 @@ export interface QuestRecord {
   id: string;
   campaignId: string;
   title: string;
-  status: "active" | "completed" | "failed";
+  status: "unoffered" | "offered" | "active" | "completed" | "failed" | "declined";
   description: string;
   objectives: { text: string; done: boolean }[];
   updatedAt: string;
@@ -325,6 +357,12 @@ export interface SettlementRumor {
   createdAt: string;
 }
 
+export interface LocationShopItem {
+  name: string;
+  priceGold: number;
+  note?: string;
+}
+
 export interface LocationRecord {
   id: string;
   campaignId: string;
@@ -333,6 +371,11 @@ export interface LocationRecord {
   dangerLevel: "safe" | "low" | "medium" | "high" | "deadly";
   description: string;
   populationSize: string;
+  governor?: string;
+  economy?: string;
+  shopItems?: LocationShopItem[];
+  connectedTo?: string[];
+  discovered?: boolean;
   orderLevel: number; // 0 (anarchy) to 100 (iron law)
   prosperity: number; // 0 (ruined) to 100 (booming)
   guardAlert: number; // 0 (calm) to 100 (lockdown/manhunt)

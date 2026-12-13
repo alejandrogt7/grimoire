@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { runDeterministicCombatAction } from "@/lib/ai/engine";
-import { BattlemapBiome, CombatZone } from "@/types/game";
+import {
+  BattlemapBiome,
+  BattlemapPropType,
+  BattlemapSurfaceType,
+  CombatZone,
+} from "@/types/game";
 
 function sseEvent(event: string, data: unknown): Uint8Array {
   return new TextEncoder().encode(
@@ -17,6 +22,9 @@ export async function POST(
     const body = (await req.json()) as {
       type:
         | "weapon_attack"
+        | "shove"
+        | "cast_spell"
+        | "swap_weapon"
         | "move"
         | "grid_move"
         | "move_ability"
@@ -27,9 +35,13 @@ export async function POST(
         | "reposition_token"
         | "set_token_asset"
         | "set_map_biome"
-        | "set_map_floor";
+        | "set_map_floor"
+        | "toggle_prop"
+        | "toggle_surface";
       targetId?: string;
       combatantId?: string;
+      spellId?: string;
+      weaponId?: string;
       reckless?: boolean;
       zone?: CombatZone;
       x?: number;
@@ -38,6 +50,9 @@ export async function POST(
       floorImageUrl?: string | null;
       tokenModelUrl?: string | null;
       tokenImageUrl?: string | null;
+      propType?: BattlemapPropType | null;
+      surfaceType?: BattlemapSurfaceType | null;
+      clientRawRolls?: number[];
       move?: "dodge" | "disengage" | "dash" | "hide" | "second_wind" | "rage" | "potion";
       stream?: boolean;
     };

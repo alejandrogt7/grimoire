@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildExtractiveChapterSummary,
+  formatDmNotesForPrompt,
+  splitDmNotes,
   extractMemoryKeywords,
   scoreLongTermMessages,
 } from "../src/lib/memory";
@@ -51,4 +53,22 @@ test("buildExtractiveChapterSummary creates concise chapter record", () => {
   assert.equal(chap.title, "Capítulo 1: Villa Ceniza");
   assert.ok(chap.summary.includes("Investigo el pozo"));
   assert.ok(chap.summary.includes("Garrick"));
+});
+
+test("splitDmNotes keeps the World Bible, player notes and dynamic notes apart", () => {
+  const notes = "=== CANON ===\nLínea de biblia\n• Harlen debe 50 po al jugador\n• [Jugador] sospecho de Mirela\n• El ritual empieza en luna llena";
+  const parts = splitDmNotes(notes);
+  assert.equal(parts.bible, "=== CANON ===\nLínea de biblia");
+  assert.deepEqual(parts.playerNotes, ["• [Jugador] sospecho de Mirela"]);
+  assert.deepEqual(parts.dynamic, ["• Harlen debe 50 po al jugador", "• El ritual empieza en luna llena"]);
+});
+
+test("formatDmNotesForPrompt keeps bible head and newest notes, never the middle only", () => {
+  const dynamic = Array.from({ length: 60 }, (_, i) => `• Hecho número ${i} con algo de texto de relleno`);
+  const out = formatDmNotesForPrompt(["BIBLIA DEL MUNDO", ...dynamic].join("\n"), 2600, 500);
+  assert.ok(out.startsWith("BIBLIA DEL MUNDO"));
+  assert.ok(out.includes("Hecho número 59"));
+  assert.ok(!out.includes("Hecho número 0 "));
+  assert.ok(out.includes("notas antiguas condensadas"));
+  assert.equal(formatDmNotesForPrompt(""), "Ninguna todavía.");
 });

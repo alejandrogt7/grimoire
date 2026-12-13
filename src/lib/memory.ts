@@ -84,3 +84,48 @@ export function buildExtractiveChapterSummary(
     summary: summary.slice(0, 500),
   };
 }
+
+/** Splits DM notes into the founding World Bible (kept verbatim) and the dynamic bullet notes. */
+export function splitDmNotes(notes: string): { bible: string; playerNotes: string[]; dynamic: string[] } {
+  const lines = notes.split("\n");
+  const firstBullet = lines.findIndex((l) => l.trim().startsWith("•"));
+  const bibleLines = firstBullet === -1 ? lines : lines.slice(0, firstBullet);
+  const rest = firstBullet === -1 ? [] : lines.slice(firstBullet);
+  const playerNotes: string[] = [];
+  const dynamic: string[] = [];
+  for (const line of rest) {
+    const t = line.trim();
+    if (!t || t === "[...]") continue;
+    if (t.startsWith("• [Jugador]")) playerNotes.push(t);
+    else if (t.startsWith("•")) dynamic.push(t);
+    else bibleLines.push(line); // stray non-bullet text stays with the bible
+  }
+  return { bible: bibleLines.join("\n").trim(), playerNotes, dynamic };
+}
+
+/**
+ * DM notes for prompts: the World Bible keeps its head, and the newest dynamic notes (player notes
+ * first, then Referee/Archivist bullets) fill the rest, so neither the main plot nor recent facts
+ * get cut out of the middle.
+ */
+export function formatDmNotesForPrompt(notes: string, bibleBudget = 2600, notesBudget = 2400): string {
+  if (!notes?.trim()) return "Ninguna todavía.";
+  const { bible, playerNotes, dynamic } = splitDmNotes(notes);
+  const bibleText = bible.length <= bibleBudget ? bible : `${bible.slice(0, bibleBudget)}\n[...]`;
+  const kept: string[] = [];
+  let used = 0;
+  for (const line of [...dynamic].reverse()) {
+    if (used + line.length > notesBudget) break;
+    kept.unshift(line);
+    used += line.length + 1;
+  }
+  const omitted = dynamic.length - kept.length;
+  return [
+    bibleText,
+    ...playerNotes,
+    omitted > 0 ? `[... ${omitted} notas antiguas condensadas en los capítulos]` : "",
+    ...kept,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}

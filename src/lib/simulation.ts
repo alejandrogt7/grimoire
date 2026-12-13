@@ -70,20 +70,81 @@ export interface WorldTickResult {
   nextTimeLabel: string;
 }
 
-const TIME_SLOTS = ["Amanecer", "Mediodía", "Atardecer", "Anochecer", "Noche cerrada"];
+export const TIME_SLOTS = ["Amanecer", "Mediodía", "Atardecer", "Anochecer", "Noche cerrada"];
 
+// Harptos month names (first word of FORGOTTEN_REALMS_CALENDAR); each month has 30 days.
+const HARPTOS_MONTHS = [
+  "Martillo", "Alturiak", "Ches", "Tarsakh", "Mirtul", "Kythorn",
+  "Flamerule", "Eleasis", "Eleint", "Marpenoth", "Uktar", "Nightal",
+];
+
+function stripAccents(text: string): string {
+  return text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+}
+
+/** Index of the time-of-day slot named in the label, or -1. "Noche cerrada" wins over "Anochecer". */
+function findSlotIndex(label: string): number {
+  const norm = stripAccents(label);
+  for (const idx of [4, 3, 0, 1, 2]) {
+    if (norm.includes(stripAccents(TIME_SLOTS[idx]))) return idx;
+  }
+  return -1;
+}
+
+const HARPTOS_DATE = /(\d+)\s+de\s+([A-Za-zÀ-ÿ]+)/;
+
+/** True when advanceInWorldTime understands the label (so the Referee can be held to that format). */
+export function isStructuredWorldTime(label: string): boolean {
+  return findSlotIndex(label) !== -1 && (/D[ií]a\s+\d+/i.test(label) || HARPTOS_DATE.test(label));
+}
+
+function replaceSlot(label: string, nextSlot: string): string {
+  const pattern = /noche cerrada|anochecer|amanecer|medio\s?d[ií]a|atardecer/i;
+  return pattern.test(label) ? label.replace(pattern, nextSlot) : `${label}, ${nextSlot}`;
+}
+
+/**
+ * Advances in-world time by N day slots while PRESERVING the campaign's calendar format:
+ * - "Día 3 — Atardecer"                 → "Día 4 — Amanecer" (after 3 slots)
+ * - "1494 CV · 30 de Tarsakh, Noche cerrada" → "1494 CV · 1 de Mirtul, Amanecer"
+ * Free-form labels fall back to the classic "Día N — Slot" format.
+ */
 export function advanceInWorldTime(currentTime: string, steps = 1): string {
-  const dayMatch = currentTime.match(/Día\s+(\d+)/i);
-  let day = dayMatch ? parseInt(dayMatch[1], 10) : 1;
-
-  let slotIdx = TIME_SLOTS.findIndex((s) =>
-    currentTime.toLowerCase().includes(s.toLowerCase())
-  );
-  if (slotIdx === -1) slotIdx = 3; // Anochecer default
+  let slotIdx = findSlotIndex(currentTime);
+  const hadSlot = slotIdx !== -1;
+  if (!hadSlot) slotIdx = 3; // Anochecer default
 
   const totalSlots = slotIdx + steps;
-  day += Math.floor(totalSlots / TIME_SLOTS.length);
+  const daysPassed = Math.floor(totalSlots / TIME_SLOTS.length);
   const nextSlot = TIME_SLOTS[((totalSlots % TIME_SLOTS.length) + TIME_SLOTS.length) % TIME_SLOTS.length];
+
+  // 1. Harptos calendar ("<n> de <Mes>"): keep year/month format and roll over 30-day months.
+  const harptos = currentTime.match(HARPTOS_DATE);
+  const monthIdx = harptos
+    ? HARPTOS_MONTHS.findIndex((m) => stripAccents(m) === stripAccents(harptos[2]))
+    : -1;
+  if (harptos && monthIdx !== -1 && hadSlot) {
+    let day = parseInt(harptos[1], 10) + daysPassed;
+    let month = monthIdx;
+    let yearBump = 0;
+    while (day > 30) {
+      day -= 30;
+      month += 1;
+      if (month >= HARPTOS_MONTHS.length) {
+        month = 0;
+        yearBump += 1;
+      }
+    }
+    let label = currentTime.replace(harptos[0], `${day} de ${HARPTOS_MONTHS[month]}`);
+    if (yearBump) {
+      label = label.replace(/(\d{3,4})\s*CV/, (_m, y: string) => `${parseInt(y, 10) + yearBump} CV`);
+    }
+    return replaceSlot(label, nextSlot);
+  }
+
+  // 2. "Día N" format (default)
+  const dayMatch = currentTime.match(/D[ií]a\s+(\d+)/i);
+  const day = (dayMatch ? parseInt(dayMatch[1], 10) : 1) + daysPassed;
   return `Día ${day} — ${nextSlot}`;
 }
 
@@ -174,22 +235,44 @@ export function simulateWorldTick(params: {
 
 export function buildInformationFogNpcSection(
   npcs: NpcRecord[],
-  currentLocation: string
+  currentLocation: string,
+  queryHint = ""
 ): string {
   if (npcs.length === 0) return "Ninguno registrado aún.";
 
   const locLower = currentLocation.toLowerCase();
+  const queryLower = queryHint.toLowerCase();
   const present: NpcRecord[] = [];
-  const distant: NpcRecord[] = [];
+  const distantPool: Array<{ npc: NpcRecord; priority: number }> = [];
 
-  for (const n of npcs.slice(0, 14)) {
+  for (const n of npcs) {
     const nLoc = (n.location || "").toLowerCase();
     if (!nLoc || nLoc === locLower || locLower.includes(nLoc) || nLoc.includes(locLower)) {
       present.push(n);
     } else {
-      distant.push(n);
+      // Score distant NPCs so mentioned, dead, discovered, or major plot NPCs NEVER vanish in 100+ NPC worlds
+      let priority = 0;
+      const nameParts = n.name
+        .toLowerCase()
+        .split(/\s+/)
+        .filter((p) => p.length >= 3);
+      if (queryLower && nameParts.some((p) => queryLower.includes(p))) {
+        priority += 100;
+      }
+      if (n.status === "dead") priority += 40;
+      if (n.statblock?.discovered !== false) priority += 25;
+      if (n.memories && n.memories.length > 0) priority += 20;
+      if (n.statblock?.archetype === "antagonist") priority += 18;
+      if (n.statblock?.archetype === "faction_leader") priority += 12;
+      if (n.statblock?.recruitable) priority += 10;
+      distantPool.push({ npc: n, priority });
     }
   }
+
+  const distant = distantPool
+    .sort((a, b) => b.priority - a.priority)
+    .slice(0, 12)
+    .map((x) => x.npc);
 
   const formatNpc = (n: NpcRecord) => {
     const mems = n.memories?.length
@@ -198,10 +281,32 @@ export function buildInformationFogNpcSection(
           .map((m) => `"${m.summary}"`)
           .join("; ")}`
       : "";
-    const sb = n.statblock
-      ? ` [Ficha: PG ${n.statblock.currentHp}/${n.statblock.maxHp}, CA ${n.statblock.ac}, Atq +${n.statblock.attackBonus} ${n.statblock.damageDice}]`
+    const pocketsStr =
+      n.statblock && Array.isArray(n.statblock.pockets)
+        ? n.statblock.pockets.length > 0
+          ? `, Bolsillos reales: [${n.statblock.pockets.join(", ")}]`
+          : `, Bolsillos reales: [VACÍOS — nada de valor]`
+        : "";
+    const recruitStr = n.statblock?.recruitable ? ", Posible compañero" : "";
+    const personalityStr = n.statblock?.personality
+      ? ` | Personalidad: ${n.statblock.personality}`
       : "";
-    return `- ${n.name} (${n.title}, estado: ${n.status}, lugar: ${n.location || "?"} | Confianza: ${n.trust}, Miedo: ${n.fear}, Respeto: ${n.respect})${sb}: ${n.description}${n.agenda ? ` | Agenda: ${n.agenda}` : ""}${mems}${n.secrets ? ` [SECRETO DM: ${n.secrets}]` : ""}`;
+    const likesStr = n.statblock?.likes?.length
+      ? ` | Le gusta: ${n.statblock.likes.join(", ")}`
+      : "";
+    const dislikesStr = n.statblock?.dislikes?.length
+      ? ` | Detesta: ${n.statblock.dislikes.join(", ")}`
+      : "";
+    const sb = n.statblock
+      ? ` [Ficha: PG ${n.statblock.currentHp}/${n.statblock.maxHp}, CA ${n.statblock.ac}, Atq +${n.statblock.attackBonus} ${n.statblock.damageDice}${pocketsStr}${recruitStr}]`
+      : "";
+    return `- ${n.name} (${n.title}, estado: ${n.status}, lugar: ${n.location || "?"} | Amor/Afecto: ${n.affection ?? 0}/100, Lealtad: ${n.trust}, Respeto: ${n.respect}, Miedo: ${n.fear})${sb}: ${n.description}${personalityStr}${likesStr}${dislikesStr}${n.agenda ? ` | Agenda: ${n.agenda}` : ""}${mems}${n.secrets ? ` [SECRETO DM: ${n.secrets}]` : ""}`;
+  };
+
+  const formatDistantNpc = (n: NpcRecord) => {
+    const statusTag = n.status === "dead" ? "MUERTO (no resucitar)" : n.status;
+    const mem = n.memories?.length ? ` · Último recuerdo: "${n.memories[n.memories.length - 1].summary}"` : "";
+    return `- ${n.name} (${n.title}, en ${n.location || "?"}, ${statusTag})${mem}`;
   };
 
   const blocks: string[] = [];
@@ -212,7 +317,7 @@ export function buildInformationFogNpcSection(
   }
   if (distant.length) {
     blocks.push(
-      `[EN OTRAS UBICACIONES — NIEBLA DE INFORMACIÓN: NO saben lo que pasa aquí salvo rumores o mensajeros]:\n${distant.map(formatNpc).join("\n")}`
+      `[EN OTRAS UBICACIONES — NIEBLA DE INFORMACIÓN: NO saben lo que pasa aquí]:\n${distant.map(formatDistantNpc).join("\n")}`
     );
   }
   return blocks.join("\n\n");

@@ -10,7 +10,13 @@ export interface LLMCallOptions {
   settings: AppSettings;
   messages: LLMMessage[];
   jsonMode?: boolean;
+  /** Optional JSON Schema for providers with structured output; ignored (with retry) if rejected. */
+  jsonSchema?: Record<string, unknown>;
 }
+
+// Provider+model pairs that rejected a structured-output schema: skip it next time instead of paying a failed call.
+const schemaUnsupported = new Set<string>();
+const schemaKey = (config: RoleModelConfig) => `${config.provider}:${config.baseUrl || ""}:${config.model}`;
 
 export interface LLMResponse {
   text: string;
@@ -77,6 +83,7 @@ function resolveBaseUrl(config: RoleModelConfig): string {
 
 async function callGemini(options: LLMCallOptions): Promise<LLMResponse> {
   const { config, settings, messages, jsonMode } = options;
+  const useSchema = Boolean(jsonMode && options.jsonSchema && !schemaUnsupported.has(schemaKey(config)));
   const apiKey = resolveApiKey("gemini", settings);
   if (!apiKey) {
     throw new Error(
@@ -118,6 +125,7 @@ async function callGemini(options: LLMCallOptions): Promise<LLMResponse> {
       temperature: config.temperature,
       maxOutputTokens: config.maxTokens,
       ...(jsonMode ? { responseMimeType: "application/json" } : {}),
+      ...(useSchema ? { responseJsonSchema: options.jsonSchema } : {}),
     },
   };
 
@@ -133,6 +141,11 @@ async function callGemini(options: LLMCallOptions): Promise<LLMResponse> {
 
   if (!res.ok) {
     const errText = await res.text();
+    if (useSchema && res.status === 400) {
+      // Older models / endpoints reject responseJsonSchema: remember and retry with plain JSON mode.
+      schemaUnsupported.add(schemaKey(config));
+      return callGemini({ ...options, jsonSchema: undefined });
+    }
     throw new Error(`Error Gemini (${res.status}): ${errText.slice(0, 300)}`);
   }
 
@@ -188,8 +201,17 @@ async function callOpenAICompatible(options: LLMCallOptions): Promise<LLMRespons
     max_tokens: config.maxTokens,
   };
 
+  const useSchema = Boolean(
+    jsonMode && options.jsonSchema && config.provider !== "openrouter" && !schemaUnsupported.has(schemaKey(config))
+  );
   if (jsonMode && config.provider === "openrouter") {
     payload.response_format = { type: "json_object" };
+  } else if (useSchema) {
+    // LM Studio and Ollama constrain generation to the schema (grammar sampling): far fewer broken JSONs.
+    payload.response_format = {
+      type: "json_schema",
+      json_schema: { name: "grimoire_output", schema: options.jsonSchema },
+    };
   }
 
   let res: Response;
@@ -216,6 +238,10 @@ async function callOpenAICompatible(options: LLMCallOptions): Promise<LLMRespons
 
   if (!res.ok) {
     const errText = await res.text();
+    if (useSchema && (res.status === 400 || res.status === 422)) {
+      schemaUnsupported.add(schemaKey(config));
+      return callOpenAICompatible({ ...options, jsonSchema: undefined });
+    }
     throw new Error(
       `Error del proveedor ${config.provider} (${res.status}): ${errText.slice(0, 300)}`
     );

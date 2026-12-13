@@ -131,14 +131,23 @@ function doubleDiceCount(formula: string): string {
   return `${count}d${match[2]}${match[3] || ""}`;
 }
 
-export function resolveDeathSave(character: Character): {
+export function resolveDeathSave(
+  character: Character,
+  clientRawRoll?: number
+): {
   character: Character;
   rollResult: RollResult;
   statusText: string;
 } {
   const next = structuredClone(character);
   const ds = next.deathSaves || { successes: 0, failures: 0, stabilized: false };
-  const raw = randomDie(20);
+  const raw =
+    typeof clientRawRoll === "number" &&
+    Number.isInteger(clientRawRoll) &&
+    clientRawRoll >= 1 &&
+    clientRawRoll <= 20
+      ? clientRawRoll
+      : randomDie(20);
   const critical: "nat20" | "nat1" | null = raw === 20 ? "nat20" : raw === 1 ? "nat1" : null;
   let statusText = "";
 
@@ -157,12 +166,16 @@ export function resolveDeathSave(character: Character): {
   } else if (raw >= 10) {
     ds.successes = Math.min(3, ds.successes + 1);
     if (ds.successes >= 3) {
-      ds.stabilized = true;
-      statusText = "3 éxitos: te estabilizas y dejas de desangrarte.";
+      // Solo D&D rule: 3 death save successes grants a 1 HP second-wind recovery so a solo player is never soft-locked at 0 HP!
+      next.currentHp = 1;
+      next.conditions = next.conditions.filter((c) => c !== "unconscious");
+      if (!next.conditions.includes("prone")) next.conditions.push("prone");
+      next.deathSaves = { successes: 0, failures: 0, stabilized: false };
+      statusText = "¡3 éxitos contra muerte! Te estabilizas y recuperas la consciencia con 1 PG (en el suelo).";
     } else {
       statusText = `Éxito contra muerte (${ds.successes}/3 éxitos, ${ds.failures}/3 fallos).`;
+      next.deathSaves = ds;
     }
-    next.deathSaves = ds;
   } else {
     ds.failures = Math.min(3, ds.failures + 1);
     next.deathSaves = ds;
@@ -223,21 +236,27 @@ export function randomDie(sides: number): number {
   return Math.floor(Math.random() * sides) + 1;
 }
 
-export function rollD20(advantage: AdvantageMode = "normal"): {
+export function rollD20(
+  advantage: AdvantageMode = "normal",
+  clientRawRolls?: number[]
+): {
   rawRolls: number[];
   chosen: number;
   critical: "nat20" | "nat1" | null;
 } {
+  const validClient = (clientRawRolls || []).filter(
+    (n) => Number.isInteger(n) && n >= 1 && n <= 20
+  );
   if (advantage === "normal") {
-    const r = randomDie(20);
+    const r = validClient[0] ?? randomDie(20);
     return {
       rawRolls: [r],
       chosen: r,
       critical: r === 20 ? "nat20" : r === 1 ? "nat1" : null,
     };
   }
-  const r1 = randomDie(20);
-  const r2 = randomDie(20);
+  const r1 = validClient[0] ?? randomDie(20);
+  const r2 = validClient[1] ?? randomDie(20);
   const chosen = advantage === "advantage" ? Math.max(r1, r2) : Math.min(r1, r2);
   return {
     rawRolls: [r1, r2],
@@ -246,7 +265,10 @@ export function rollD20(advantage: AdvantageMode = "normal"): {
   };
 }
 
-export function rollFormula(formula: string): {
+export function rollFormula(
+  formula: string,
+  clientRawRolls?: number[]
+): {
   rawRolls: number[];
   modifier: number;
   total: number;
@@ -255,7 +277,10 @@ export function rollFormula(formula: string): {
   const clean = formula.replace(/\s+/g, "").toLowerCase();
   const match = clean.match(/^(\d*)d(\d+)([+-]\d+)?$/);
   if (!match) {
-    const r = randomDie(20);
+    const valid = (clientRawRolls || []).find(
+      (n) => Number.isInteger(n) && n >= 1 && n <= 20
+    );
+    const r = valid ?? randomDie(20);
     return { rawRolls: [r], modifier: 0, total: r, normalized: "1d20" };
   }
   const count = Math.min(20, Math.max(1, parseInt(match[1] || "1", 10)));
@@ -263,7 +288,12 @@ export function rollFormula(formula: string): {
   const modifier = match[3] ? parseInt(match[3], 10) : 0;
   const rawRolls: number[] = [];
   for (let i = 0; i < count; i++) {
-    rawRolls.push(randomDie(sides));
+    const c = clientRawRolls?.[i];
+    if (typeof c === "number" && Number.isInteger(c) && c >= 1 && c <= sides) {
+      rawRolls.push(c);
+    } else {
+      rawRolls.push(randomDie(sides));
+    }
   }
   const sum = rawRolls.reduce((a, b) => a + b, 0);
   return {
@@ -277,13 +307,14 @@ export function rollFormula(formula: string): {
 export function resolvePendingRoll(
   character: Character,
   pending: PendingRoll,
-  overrideAdvantage?: AdvantageMode
+  overrideAdvantage?: AdvantageMode,
+  clientRawRolls?: number[]
 ): RollResult {
   const autoAdv = computeAutoAdvantage(character, pending);
   const advantage = overrideAdvantage ?? autoAdv.mode;
 
   if (pending.kind === "damage" && pending.formula) {
-    const res = rollFormula(pending.formula);
+    const res = rollFormula(pending.formula, clientRawRolls);
     return {
       rollId: pending.id,
       label: pending.label,
@@ -312,7 +343,7 @@ export function resolvePendingRoll(
     modifier = abilityModifier(character.abilities[ab]) + proficiencyBonus(character.level);
   }
 
-  let d20 = rollD20(advantage);
+  let d20 = rollD20(advantage, clientRawRolls);
   let luckyReroll = false;
   // Halfling Lucky trait: automatically reroll a natural 1 once
   if (d20.chosen === 1 && character.race.toLowerCase().includes("mediano")) {

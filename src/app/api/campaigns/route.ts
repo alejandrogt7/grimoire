@@ -1,5 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createCampaignWithCharacter, listCampaigns } from "@/lib/db";
+import { forgeDeepWorldForCampaign, WorldScale } from "@/lib/ai/worldForge";
+import {
+  createCampaignWithCharacter,
+  getCampaignBundle,
+  listCampaigns,
+  upsertLocation,
+} from "@/lib/db";
+import {
+  buildForgottenRealmsCanonBible,
+  FORGOTTEN_REALMS_CITIES,
+} from "@/lib/forgottenRealms";
 import { abilityModifier, calculateArmorClass } from "@/lib/rules";
 import { BACKGROUNDS, CLASSES, RACES, SETTING_PRESETS } from "@/lib/srd5e";
 import {
@@ -35,6 +45,8 @@ export async function POST(req: NextRequest) {
       tone: CampaignTone;
       lethality: CampaignLethality;
       contentRating: ContentRating;
+      deepForge?: boolean;
+      worldScale?: WorldScale;
       character: {
         name: string;
         raceId: string;
@@ -125,7 +137,12 @@ export async function POST(req: NextRequest) {
 
     const openingMessage = `**${startingLocation}** — *Día 1, Anochecer*\n\n${openingHook}\n\nEres **${character.name}** (${character.race} ${character.className}, ${character.alignment}). ¿Cuál es tu primer movimiento?`;
 
-    const bundle = createCampaignWithCharacter({
+    const isForgottenRealms = body.settingPresetId === "forgotten_realms";
+    const initialDmNotes = isForgottenRealms
+      ? `${buildForgottenRealmsCanonBible()}\n\nPersonaje: ${character.name} (${character.alignment}). Trasfondo: ${character.backstory || bg.description}`
+      : `Inicio de campaña. Personaje: ${character.name} (${character.alignment}). Trasfondo: ${character.backstory || bg.description}`;
+
+    let bundle = createCampaignWithCharacter({
       campaign: {
         id: campaignId,
         title: body.title.trim() || `Crónica de ${character.name}`,
@@ -135,12 +152,71 @@ export async function POST(req: NextRequest) {
         contentRating: body.contentRating || "mature_dark",
         worldSummary,
         currentLocation: startingLocation,
-        inWorldTime: "Día 1 — Anochecer",
-        dmNotes: `Inicio de campaña. Personaje: ${character.name} (${character.alignment}). Trasfondo: ${character.backstory || bg.description}`,
+        inWorldTime: isForgottenRealms ? "1494 CV · 1 de Tarsakh, Anochecer" : "Día 1 — Anochecer",
+        dmNotes: initialDmNotes,
       },
       character,
       openingMessage,
     });
+
+    // If Forgotten Realms is selected, immediately seed ALL 10 canonical cities of Faerûn!
+    if (isForgottenRealms) {
+      FORGOTTEN_REALMS_CITIES.forEach((city, idx) => {
+        upsertLocation(campaignId, {
+          name: city.name,
+          region: city.region,
+          dangerLevel: city.dangerLevel,
+          description: city.description,
+          populationSize: city.populationSize,
+          governor: city.governor,
+          economy: city.economy,
+          shopItems: city.shopItems,
+          connectedTo: city.connectedTo,
+          discovered: idx === 0,
+          orderDelta: city.orderLevel - 55,
+          prosperityDelta: city.prosperity - 50,
+          guardAlertDelta: city.guardAlert - 15,
+          addFactions: city.factions,
+          addRumor: city.rumors[0] ? { text: city.rumors[0], heat: 1 } : undefined,
+        });
+      });
+      bundle = getCampaignBundle(campaignId) || bundle;
+    }
+
+    if (body.deepForge) {
+      const enc = new TextEncoder();
+      const stream = new ReadableStream({
+        async start(controller) {
+          const send = (event: string, data: unknown) => {
+            controller.enqueue(enc.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+          };
+          try {
+            const forgedBundle = await forgeDeepWorldForCampaign(
+              campaignId,
+              {
+                onProgress: (progress) => send("progress", progress),
+              },
+              body.worldScale || "medium"
+            );
+            send("done", { bundle: forgedBundle });
+          } catch (err) {
+            send("error", {
+              error: err instanceof Error ? err.message : "Error forjando el mundo",
+              bundle,
+            });
+          } finally {
+            controller.close();
+          }
+        },
+      });
+      return new Response(stream, {
+        headers: {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+          Connection: "keep-alive",
+        },
+      });
+    }
 
     return NextResponse.json({ bundle }, { status: 201 });
   } catch (err) {

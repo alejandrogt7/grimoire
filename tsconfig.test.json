@@ -12,5 +12,5 @@
       "@/*": ["./src/*"]
     }
   },
-  "include": ["src/types/game.ts", "src/lib/srd5e.ts", "src/lib/rules.ts", "src/lib/simulation.ts", "src/lib/battlemap.ts", "src/lib/combatEngine.ts", "src/lib/memory.ts", "src/lib/ai/providers.ts", "tests/**/*.ts"]
+  "include": ["src/types/game.ts", "src/lib/srd5e.ts", "src/lib/rules.ts", "src/lib/simulation.ts", "src/lib/battlemap.ts", "src/lib/combatEngine.ts", "src/lib/memory.ts", "src/lib/ai/providers.ts", "src/lib/ai/refereeSchema.ts", "src/lib/ai/prompts.ts", "src/lib/ai/directives.ts", "tests/**/*.ts"]
 }

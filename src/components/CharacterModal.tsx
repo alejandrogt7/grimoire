@@ -115,6 +115,7 @@ export function CharacterModal({
               type="button"
               disabled={busy}
               onClick={() => onRest("short")}
+              title="Descanso Corto (1 hora): gastas 1 Dado de Golpe para recuperar PG y recargas habilidades cortas (y espacios de Brujo)."
               className="brass-pill inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-amber-100 hover:brightness-110 disabled:opacity-40 cursor-pointer"
             >
               <Sun className="h-3.5 w-3.5 text-amber-300" /> Descanso corto
@@ -123,6 +124,7 @@ export function CharacterModal({
               type="button"
               disabled={busy}
               onClick={() => onRest("long")}
+              title="Descanso Largo (8 horas): recuperas todos tus PG, todos tus Espacios de Conjuro y la mitad de tus Dados de Golpe."
               className="brass-pill inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-amber-100 hover:brightness-110 disabled:opacity-40 cursor-pointer"
             >
               <Moon className="h-3.5 w-3.5 text-indigo-300" /> Descanso largo
@@ -167,26 +169,47 @@ export function CharacterModal({
                 />
               </div>
 
-              <div className="grid grid-cols-4 gap-2 pt-1 text-center">
-                <div className="rounded-xl border border-white/5 bg-white/[0.03] py-2">
+              <div className="grid grid-cols-5 gap-1.5 pt-1 text-center">
+                <div
+                  title="Clase de Armadura: número mínimo que necesita un enemigo en su tirada de ataque para golpearte."
+                  className="rounded-xl border border-white/5 bg-white/[0.03] py-2"
+                >
                   <div className="text-[10px] uppercase text-stone-400">CA</div>
                   <div className="font-mono text-base font-bold text-[#f4d48c]">
                     {character.ac}
                   </div>
                 </div>
-                <div className="rounded-xl border border-white/5 bg-white/[0.03] py-2">
+                <div
+                  title="Iniciativa: bono de Destreza sumado a 1d20 al empezar combate para decidir el orden de turnos."
+                  className="rounded-xl border border-white/5 bg-white/[0.03] py-2"
+                >
                   <div className="text-[10px] uppercase text-stone-400">Inic.</div>
                   <div className="font-mono text-base font-bold text-stone-100">
                     {formatMod(abilityModifier(character.abilities.dex))}
                   </div>
                 </div>
-                <div className="rounded-xl border border-white/5 bg-white/[0.03] py-2">
+                <div
+                  title="Velocidad en combate: cuántas casillas de 5 pies puedes recorrer cada turno."
+                  className="rounded-xl border border-white/5 bg-white/[0.03] py-2"
+                >
+                  <div className="text-[10px] uppercase text-stone-400">Vel.</div>
+                  <div className="font-mono text-base font-bold text-sky-300">
+                    {character.speed || 30}ft
+                  </div>
+                </div>
+                <div
+                  title="Bonificador de Competencia: se suma a armas, conjuros, habilidades y salvaciones en las que eres competente."
+                  className="rounded-xl border border-white/5 bg-white/[0.03] py-2"
+                >
                   <div className="text-[10px] uppercase text-stone-400">Comp.</div>
                   <div className="font-mono text-base font-bold text-amber-300">
                     +{prof}
                   </div>
                 </div>
-                <div className="rounded-xl border border-white/5 bg-white/[0.03] py-2">
+                <div
+                  title="Percepción Pasiva (10 + Percepción): detecta emboscadas, trampas o detalles ocultos sin tirar."
+                  className="rounded-xl border border-white/5 bg-white/[0.03] py-2"
+                >
                   <div className="text-[10px] uppercase text-stone-400">P.Pas</div>
                   <div className="font-mono text-base font-bold text-emerald-300">
                     {getPassivePerception(character)}
@@ -219,50 +242,86 @@ export function CharacterModal({
               )}
             </div>
 
-            {/* 6 Ability Cards */}
-            <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
-              {ABILITY_KEYS.map((k) => {
-                const score = character.abilities[k];
-                const mod = abilityModifier(score);
-                const save = getSaveBonus(character, k);
-                const isSaveProf = character.savingThrowProficiencies.includes(k);
-                return (
-                  <button
-                    key={k}
-                    type="button"
-                    disabled={busy}
-                    onClick={() => {
-                      onManualRoll({
-                        kind: "ability",
-                        ability: k,
-                        label: `Prueba de ${ABILITY_LABELS[k].name}`,
-                      });
-                      onClose();
-                    }}
-                    className="rounded-xl border border-amber-500/20 bg-black/30 p-2 text-center transition hover:border-amber-400/60 hover:bg-amber-500/10 cursor-pointer"
-                  >
-                    <div className="text-[10px] font-bold text-stone-400">
-                      {ABILITY_LABELS[k].short}
+            {/* 6 Ability Cards (Separate interactive Prueba & Salvación buttons!) */}
+            <div>
+              <div className="mb-1.5 flex items-center justify-between text-[10px] text-stone-400">
+                <span className="font-semibold uppercase tracking-wider text-[#e6be72]">
+                  Atributos y Tiradas de Salvación
+                </span>
+                <span>Clic arriba: Prueba · Clic abajo: Salvación</span>
+              </div>
+              <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+                {ABILITY_KEYS.map((k) => {
+                  const score = character.abilities[k];
+                  const mod = abilityModifier(score);
+                  const save = getSaveBonus(character, k);
+                  const isSaveProf = character.savingThrowProficiencies.includes(k);
+                  return (
+                    <div
+                      key={k}
+                      className="flex flex-col overflow-hidden rounded-xl border border-amber-500/20 bg-black/35 text-center"
+                    >
+                      <button
+                        type="button"
+                        disabled={busy}
+                        title={`Lanzar Prueba de ${ABILITY_LABELS[k].name} (1d20 ${formatMod(mod)})`}
+                        onClick={() => {
+                          onManualRoll({
+                            kind: "ability",
+                            ability: k,
+                            label: `Prueba de ${ABILITY_LABELS[k].name}`,
+                          });
+                          onClose();
+                        }}
+                        className="p-2 transition hover:bg-amber-500/15 cursor-pointer"
+                      >
+                        <div className="text-[10px] font-bold text-stone-400">
+                          {ABILITY_LABELS[k].short}
+                        </div>
+                        <div className="font-mono text-base font-bold text-[#f4d48c]">
+                          {formatMod(mod)}
+                        </div>
+                        <div className="text-[10px] text-stone-500">{score}</div>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        title={`Lanzar Tirada de Salvación de ${ABILITY_LABELS[k].name} (1d20 ${formatMod(save)})${isSaveProf ? " · Competente" : ""}`}
+                        onClick={() => {
+                          onManualRoll({
+                            kind: "saving_throw",
+                            ability: k,
+                            label: `Salvación de ${ABILITY_LABELS[k].name}`,
+                          });
+                          onClose();
+                        }}
+                        className={`border-t border-white/10 py-1 font-mono text-[10px] transition hover:bg-emerald-500/20 cursor-pointer ${
+                          isSaveProf
+                            ? "bg-emerald-500/10 font-bold text-emerald-300"
+                            : "text-stone-400"
+                        }`}
+                      >
+                        Salv {formatMod(save)}
+                      </button>
                     </div>
-                    <div className="font-mono text-base font-bold text-[#f4d48c]">
-                      {formatMod(mod)}
-                    </div>
-                    <div className="text-[10px] text-stone-500">
-                      {score} · S
-                      <span className={isSaveProf ? "text-emerald-300 font-bold" : ""}>
-                        {formatMod(save)}
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
 
-            {/* 18 Skills Grid */}
+            {/* 18 Skills Grid with Explanatory Tooltips */}
             <div>
-              <div className="mb-2 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[#e6be72]">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wider text-[#e6be72]">
                 <span className="flex items-center gap-1.5">
-                  <Dices className="h-3.5 w-3.5" /> Habilidades (clic para lanzar d20 3D)
+                  <Dices className="h-3.5 w-3.5" /> Habilidades (clic para lanzar d20)
+                </span>
+                <span className="flex items-center gap-2 text-[9px] font-normal normal-case text-stone-400">
+                  <span className="flex items-center gap-1">
+                    <span className="inline-block h-2 w-2 rounded-full bg-emerald-400" /> Competente
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <span className="inline-block h-2 w-2 rounded-full bg-[#e6be72]" /> Pericia (x2)
+                  </span>
                 </span>
               </div>
               <div className="grid grid-cols-2 gap-x-4 gap-y-1">
@@ -275,6 +334,7 @@ export function CharacterModal({
                       key={sk}
                       type="button"
                       disabled={busy}
+                      title={`${SKILLS[sk].name} (${ABILITY_LABELS[SKILLS[sk].ability].short}): ${SKILLS[sk].hint}`}
                       onClick={() => {
                         onManualRoll({
                           kind: "skill",
@@ -296,6 +356,9 @@ export function CharacterModal({
                           }`}
                         />
                         <span className="truncate">{SKILLS[sk].name}</span>
+                        <span className="text-[9px] text-stone-500">
+                          {ABILITY_LABELS[SKILLS[sk].ability].short}
+                        </span>
                       </span>
                       <span
                         className={`font-mono font-semibold ${
@@ -395,20 +458,46 @@ export function CharacterModal({
               </div>
             </div>
 
-            {/* Spells */}
-            {character.spells.length > 0 && (
+            {/* Spells with Spell Save DC & Attack Bonus */}
+            {character.spells.length > 0 && (() => {
+              const spAb = character.spellcastingAbility || "int";
+              const spMod = abilityModifier(character.abilities[spAb]);
+              const spDc = 8 + prof + spMod;
+              const spAtk = prof + spMod;
+              return (
               <div>
-                <div className="mb-2 flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-fuchsia-300">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold uppercase tracking-wider text-fuchsia-300">
                   <span className="flex items-center gap-1.5">
-                    <Sparkles className="h-4 w-4" /> Conjuros y Espacios
+                    <Sparkles className="h-4 w-4" /> Grimorio ({ABILITY_LABELS[spAb].short})
                   </span>
-                  <div className="flex gap-1.5 font-mono text-[10px]">
+                  <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] normal-case">
+                    <span
+                      title="CD de Salvación de Conjuros: lo que deben sacar tus enemigos para resistir tus hechizos de área."
+                      className="rounded border border-fuchsia-400/35 bg-fuchsia-500/15 px-2 py-0.5 text-fuchsia-200"
+                    >
+                      CD {spDc}
+                    </span>
+                    <span
+                      title="Bonificador de Ataque con Conjuros: se suma a 1d20 en hechizos de impacto directo."
+                      className="rounded border border-fuchsia-400/35 bg-fuchsia-500/15 px-2 py-0.5 text-fuchsia-200"
+                    >
+                      Atq {formatMod(spAtk)}
+                    </span>
                     {Object.entries(character.spellSlots).map(([lvl, s]) => (
                       <span
                         key={lvl}
-                        className="rounded border border-fuchsia-400/35 bg-fuchsia-500/15 px-2 py-0.5 text-fuchsia-200"
+                        title={`Espacios de conjuro de nivel ${lvl} disponibles`}
+                        className="inline-flex items-center gap-1 rounded border border-amber-400/35 bg-amber-500/10 px-2 py-0.5 text-amber-200"
                       >
-                        Nv.{lvl}: {s.current}/{s.max}
+                        Nv.{lvl}:
+                        {Array.from({ length: s.max }, (_, idx) => (
+                          <span
+                            key={idx}
+                            className={`inline-block h-2 w-2 rounded-full ${
+                              idx < s.current ? "bg-fuchsia-400" : "border border-stone-600"
+                            }`}
+                          />
+                        ))}
                       </span>
                     ))}
                   </div>
@@ -424,13 +513,14 @@ export function CharacterModal({
                       }}
                       className="w-full rounded-xl border border-white/10 bg-black/25 p-2.5 text-left transition hover:border-fuchsia-400/45 cursor-pointer"
                     >
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <span className="flex items-center gap-1.5 text-xs font-bold text-fuchsia-200">
                           <Flame className="h-3.5 w-3.5 text-fuchsia-400" />
                           {sp.name}
                         </span>
-                        <span className="text-[10px] text-stone-400">
-                          {sp.level === 0 ? "Truco" : `Nv.${sp.level}`}
+                        <span className="font-mono text-[10px] text-stone-400">
+                          {sp.level === 0 ? "Truco" : `Nv.${sp.level}`} · {sp.range}
+                          {sp.damageDice ? ` · ${sp.damageDice}` : ""}
                         </span>
                       </div>
                       <p className="mt-0.5 text-[11px] text-stone-400">
@@ -440,7 +530,8 @@ export function CharacterModal({
                   ))}
                 </div>
               </div>
-            )}
+              );
+            })()}
 
             {/* Active Companions */}
             {companions.length > 0 && (

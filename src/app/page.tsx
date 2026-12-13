@@ -162,6 +162,15 @@ export default function HomePage() {
               onChange={handleImportFile}
               className="hidden"
             />
+            <a
+              href="/api/manual/pdf"
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Manual del Jugador 5e + Atlas de Los Reinos Olvidados (PDF)"
+              className="brass-pill inline-flex items-center gap-2 rounded-xl px-3.5 py-2.5 text-sm font-medium text-amber-200 hover:brightness-110"
+            >
+              <BookOpen className="h-4 w-4 text-[#e6be72]" /> Manual PDF
+            </a>
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}

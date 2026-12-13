@@ -11,6 +11,7 @@ import {
   InventoryItem,
   NpcRecord,
   RollResult,
+  Spell,
   TerrainFeature,
 } from "@/types/game";
 import {
@@ -19,16 +20,22 @@ import {
   findGridPath,
   generateProceduralBattlemap,
   getWeaponRangeInfo,
+  isTileBlocked,
   syncZoneFromGrid,
   TILE_SIZE_FT,
   tileDistanceFt,
 } from "./battlemap";
+import {
+  getSpellAffectedTiles,
+  inferSpellTacticalMeta,
+} from "./spellTemplates";
 import {
   abilityModifier,
   applyCharacterPatch,
   computeAutoAdvantage,
   formatMod,
   getPrimaryAttackAbility,
+  getSaveBonus,
   getSkillBonus,
   proficiencyBonus,
   randomDie,
@@ -155,7 +162,7 @@ export function classifyCombatChatIntent(text: string): "dialogue" | "mechanical
   const trimmed = text.trim();
   // Pure quoted speech or dialogue-only verbs without physical combat verbs
   const physicalVerbs =
-    /\b(ataco|atacar|apuñal|apunal|golpeo|golpear|clavo|clavar|disparo|disparar|lanzo|lanzar|conjuro|hechizo|empujo|empujar|derribo|derribar|vuelco|volcar|salto|saltar|corro|correr|esquivo|esquivar|destrabo|destrabar|huyo|huir|escapo|escapar|bebo|beber|uso|usar|corto|cortar|tiro|tirar|arrojo|arrojar|cargo|cargar|embisto|embestir|me escondo|esconderme|me muevo|moverme|me acerco|acercarme|atrapo|agarro|desarmo|desarmar|pateo|patear)\b/i;
+    /\b(ataco|atacar|apuñal|apunal|golpeo|golpear|clavo|clavar|disparo|disparar|lanzo|lanzar|conjuro|hechizo|empujo|empujar|derribo|derribar|vuelco|volcar|salto|saltar|corro|correr|esquivo|esquivar|destrabo|destrabar|huyo|huir|escapo|escapar|bebo|beber|uso|usar|corto|cortar|tiro|tirar|arrojo|arrojar|cargo|cargar|embisto|embestir|me escondo|esconderme|me muevo|moverme|me acerco|acercarme|atrapo|agarro|desarmo|desarmar|pateo|patear|ayuda|ayúdame|ayudame|socorro|auxilio|guardia|guardias|rindo|rendirme|clemencia|piedad|salvadme|detened|que alguien)\b/i;
 
   if (physicalVerbs.test(trimmed)) return "mechanical";
 
@@ -465,7 +472,22 @@ export function executePlayerGridMove(params: {
   player.elevation = propHere?.elevation ?? 0;
   player.zone = syncZoneFromGrid(nextCombat, player);
 
-  const nextFt = Math.max(0, econ.movementFtRemaining - pathRes.feetCost);
+  // Active BG3 Tactical Surface Mechanics (Difficult Terrain, Fire, Grease!)
+  const surfaces = map.surfaces || [];
+  let extraDifficultFt = 0;
+  let steppedOnFire = false;
+  let steppedOnGrease = false;
+
+  for (const stepCoord of pathRes.path) {
+    const sHere = surfaces.find((s) => s.x === stepCoord.x && s.y === stepCoord.y);
+    if (!sHere) continue;
+    if (sHere.type === "difficult") extraDifficultFt += TILE_SIZE_FT;
+    if (sHere.type === "fire") steppedOnFire = true;
+    if (sHere.type === "grease") steppedOnGrease = true;
+  }
+
+  const totalFeetSpent = pathRes.feetCost + extraDifficultFt;
+  const nextFt = Math.max(0, econ.movementFtRemaining - totalFeetSpent);
   nextCombat.actionEconomy = {
     ...econ,
     movementFtRemaining: nextFt,
@@ -474,8 +496,30 @@ export function executePlayerGridMove(params: {
   };
 
   events.push(
-    `👣 Te desplazas ${pathRes.feetCost} pies (${pathRes.steps} casillas) hasta (${targetX + 1}, ${targetY + 1}) · Restante: ${nextFt} pies.`
+    `👣 Te desplazas ${totalFeetSpent} pies (${pathRes.steps} casillas${extraDifficultFt > 0 ? ", terreno difícil" : ""}) hasta (${targetX + 1}, ${targetY + 1}) · Restante: ${nextFt} pies.`
   );
+
+  if (steppedOnFire) {
+    const burn = rollFormula("1d6").total;
+    const patched = applyCharacterPatch(nextChar, { hpDelta: -burn });
+    nextChar = patched.character;
+    player.currentHp = nextChar.currentHp;
+    events.push(`🔥 Pisas llamas en el suelo: sufres ${burn} PG de daño por fuego (${nextChar.currentHp}/${nextChar.maxHp}).`);
+  }
+
+  if (steppedOnGrease && player.currentHp > 0) {
+    const dexSave = randomDie(20) + getSaveBonus(nextChar, "dex");
+    if (dexSave < 12) {
+      if (!player.conditions.includes("prone")) player.conditions.push("prone");
+      if (!nextChar.conditions.includes("prone")) nextChar.conditions.push("prone");
+      nextCombat.actionEconomy.movementFtRemaining = 0;
+      nextCombat.actionEconomy.movementUsed = true;
+      events.push(`🛢️ ¡Resbalas en la grasa! (Salvación DES ${dexSave} vs CD 12): caes Derribado.`);
+    } else {
+      events.push(`🛢️ Mantienes el equilibrio sobre la grasa (Salvación DES ${dexSave} vs CD 12).`);
+    }
+  }
+
   nextCombat.recentEvents = [...(nextCombat.recentEvents || []), ...events].slice(-8);
 
   return {
@@ -597,6 +641,7 @@ export function executePlayerWeaponAttack(params: {
   character: Character;
   targetId?: string;
   reckless?: boolean;
+  clientRawRolls?: number[];
 }): CombatActionResult {
   const { combat, character } = params;
   if (!isPlayerTurnActive(combat)) {
@@ -746,7 +791,7 @@ export function executePlayerWeaponAttack(params: {
     abilityModifier(workingChar.abilities[attackAbility]) +
     proficiencyBonus(workingChar.level);
 
-  let d20 = rollD20(autoAdv.mode);
+  let d20 = rollD20(autoAdv.mode, params.clientRawRolls);
   let luckyReroll = false;
   if (d20.chosen === 1 && workingChar.race.toLowerCase().includes("mediano")) {
     const reroll = randomDie(20);
@@ -865,6 +910,7 @@ export function executePlayerCombatMove(params: {
   combat: CombatState;
   character: Character;
   move: "dodge" | "disengage" | "dash" | "hide" | "second_wind" | "rage" | "potion";
+  clientRawRolls?: number[];
 }): CombatActionResult {
   const { combat, character, move } = params;
   if (!isPlayerTurnActive(combat)) {
@@ -923,7 +969,7 @@ export function executePlayerCombatMove(params: {
       return { ok: false, error: "Ya gastaste tu Acción.", combat, character, events: [], combatEnded: false };
     }
     const stealthMod = getSkillBonus(nextChar, "stealth");
-    const d20 = rollD20("normal");
+    const d20 = rollD20("normal", params.clientRawRolls);
     const total = d20.chosen + stealthMod;
     const dc = 12;
     const success = total >= dc;
@@ -1041,7 +1087,7 @@ export function advanceInitiativeToPlayerTurn(params: {
     const actor = nextCombat.combatants[nextCombat.turnIndex];
     if (!actor) break;
 
-    if (actor.currentHp <= 0) {
+    if (actor.kind !== "player" && actor.currentHp <= 0) {
       advancePointer();
       continue;
     }
@@ -1054,6 +1100,23 @@ export function advanceInitiativeToPlayerTurn(params: {
       actor.currentHp = nextChar.currentHp;
       actor.maxHp = nextChar.maxHp;
       actor.ac = nextChar.ac;
+
+      // If player is unconscious at 0 HP, STOP cleanly on their turn (do NOT loop through 4 empty rounds!)
+      if (actor.currentHp <= 0) {
+        nextCombat.phase = "player_turn";
+        nextCombat.actionEconomy = {
+          actionUsed: true,
+          bonusActionUsed: true,
+          movementUsed: true,
+          movementRemaining: 0,
+          movementFtRemaining: 0,
+          reactionUsed: true,
+        };
+        turnEvents.push(
+          "🩸 Estás inconsciente en el suelo (0 PG). Haz tu Salvación contra Muerte (o pide ayuda/clemencia en el chat)."
+        );
+        break;
+      }
 
       if (actor.surprised) {
         actor.surprised = false;
@@ -1140,7 +1203,15 @@ export function advanceInitiativeToPlayerTurn(params: {
     } else {
       // Enemy turn
       const player = getPlayerUnit(nextCombat);
-      if (player && player.currentHp > 0) {
+      const livingAlly = nextCombat.combatants.find(
+        (c) => c.kind === "companion" && c.currentHp > 0
+      );
+      if (player && player.currentHp <= 0 && !livingAlly) {
+        // Player is downed at 0 HP with no allies left: enemy stands over them instead of spinning empty rounds
+        turnEvents.push(
+          `⚠️ ${actor.name} se inclina sobre tu cuerpo inconsciente (0 PG), listo para rematarte o capturarte si nadie interviene.`
+        );
+      } else if (player && player.currentHp > 0) {
         actor.morale = computeEnemyMorale(actor);
         const useGrid =
           Boolean(nextCombat.battlemap) &&
@@ -1260,4 +1331,404 @@ export function advanceInitiativeToPlayerTurn(params: {
 
   nextCombat.recentEvents = [...(nextCombat.recentEvents || []), ...turnEvents].slice(-8);
   return { combat: nextCombat, character: nextChar, turnEvents, combatEnded: false };
+}
+
+/**
+ * BG3-Style Tactical Shove (Empujar): Athletics check vs DC 12 (or enemy AC-based resist).
+ * Pushes target 5ft away (or knocks Prone if blocked). Pushing into fire/campfire/brazier deals 1d6 fire damage!
+ */
+export function executePlayerShove(params: {
+  combat: CombatState;
+  character: Character;
+  targetId: string;
+  clientRawRolls?: number[];
+}): CombatActionResult {
+  const { combat, character, targetId, clientRawRolls } = params;
+  if (!isPlayerTurnActive(combat)) {
+    return { ok: false, error: "No es tu turno.", combat, character, events: [], combatEnded: false };
+  }
+  const econ = normalizeEconomy(combat.actionEconomy, character.speed || 30);
+  if (econ.actionUsed) {
+    return { ok: false, error: "Ya gastaste tu Acción este turno.", combat, character, events: [], combatEnded: false };
+  }
+
+  const nextCombat = structuredClone(combat);
+  let nextChar = structuredClone(character);
+  const player = getPlayerUnit(nextCombat)!;
+  const target = nextCombat.combatants.find((c) => c.id === targetId && c.kind === "enemy" && c.currentHp > 0);
+  if (!target) {
+    return { ok: false, error: "Objetivo inválido para empujar.", combat, character, events: [], combatEnded: false };
+  }
+
+  const px = player.x ?? 0;
+  const py = player.y ?? 0;
+  const tx = target.x ?? px;
+  const ty = target.y ?? py;
+  const distFt = tileDistanceFt({ x: px, y: py }, { x: tx, y: ty });
+  if (distFt > 5) {
+    return {
+      ok: false,
+      error: `${target.name} está a ${distFt} pies (necesitas estar a 5 pies para empujar).`,
+      combat,
+      character,
+      events: [],
+      combatEnded: false,
+    };
+  }
+
+  const athMod = getSkillBonus(nextChar, "athletics");
+  const d20 = rollD20("normal", clientRawRolls);
+  const total = d20.chosen + athMod;
+  const resistDc = Math.max(10, Math.min(17, target.ac - 1));
+  const success = d20.critical === "nat20" || (d20.critical !== "nat1" && total >= resistDc);
+
+  nextCombat.actionEconomy = { ...econ, actionUsed: true };
+  const events: string[] = [];
+
+  if (success && nextCombat.battlemap) {
+    const dx = Math.sign(tx - px);
+    const dy = Math.sign(ty - py);
+    const pushX = tx + dx;
+    const pushY = ty + dy;
+    const map = nextCombat.battlemap;
+
+    const blocked = isTileBlocked(map, nextCombat.combatants, pushX, pushY, target.id);
+    if (!blocked) {
+      target.x = pushX;
+      target.y = pushY;
+      target.zone = syncZoneFromGrid(nextCombat, target);
+      events.push(`💪 Empujón (${total} vs CD ${resistDc}): lanzas a ${target.name} 5 pies hacia atrás.`);
+
+      // Check BG3 surface hazard (fire!)
+      const onFire = (map.surfaces || []).some((s) => s.type === "fire" && s.x === pushX && s.y === pushY);
+      if (onFire) {
+        const burn = rollFormula("1d6").total;
+        target.currentHp = Math.max(0, target.currentHp - burn);
+        target.morale = computeEnemyMorale(target);
+        events.push(`🔥 ¡${target.name} cae sobre las llamas y sufre ${burn} PG de fuego!`);
+      }
+    } else {
+      // Blocked against wall/obstacle -> knocked Prone!
+      if (!target.conditions.includes("prone")) target.conditions.push("prone");
+      events.push(`💥 Empujón (${total} vs CD ${resistDc}): ${target.name} choca contra el obstáculo y cae Derribado (Ventaja en CaC).`);
+    }
+  } else if (success) {
+    if (!target.conditions.includes("prone")) target.conditions.push("prone");
+    events.push(`💥 Empujón (${total} vs CD ${resistDc}): derribas a ${target.name}.`);
+  } else {
+    events.push(`🛡️ Empujón (${total} vs CD ${resistDc}): ${target.name} mantiene el equilibrio.`);
+  }
+
+  const rollResult: RollResult = {
+    rollId: crypto.randomUUID(),
+    label: `Empujar → ${target.name}`,
+    diceFormula: `1d20${formatMod(athMod)}`,
+    rawRolls: d20.rawRolls,
+    chosenRoll: d20.chosen,
+    modifier: athMod,
+    total,
+    dc: resistDc,
+    success,
+    critical: d20.critical,
+    advantage: "normal",
+    reason: "Maniobra táctica de Atletismo (Empujar/Derribar)",
+  };
+
+  const remaining = nextCombat.combatants.filter((c) => c.kind === "enemy" && c.currentHp > 0);
+  let combatEnded = false;
+  let xpAwarded = 0;
+  if (remaining.length === 0) {
+    combatEnded = true;
+    xpAwarded = nextCombat.combatants.filter((c) => c.kind === "enemy").length * 75;
+    nextChar = applyCharacterPatch(nextChar, { xpDelta: xpAwarded }).character;
+    nextCombat.active = false;
+    nextCombat.phase = "ended";
+    events.push(`🏆 ¡Victoria! Todos los enemigos han caído (+${xpAwarded} PX).`);
+  }
+
+  nextCombat.recentEvents = [...(nextCombat.recentEvents || []), ...events].slice(-8);
+  return { ok: true, combat: nextCombat, character: nextChar, rollResult, events, combatEnded, xpAwarded };
+}
+
+/**
+ * BG3-Style Deterministic Spell Casting on the 2D Grid!
+ * Supports Single Target, Sphere, Cone, Line, Self/Healing, Spell Slots, and creates fire/grease surfaces!
+ */
+export function executePlayerCastSpell(params: {
+  combat: CombatState;
+  character: Character;
+  spellId: string;
+  targetX: number;
+  targetY: number;
+  targetId?: string;
+  clientRawRolls?: number[];
+}): CombatActionResult {
+  const { combat, character, spellId, targetX, targetY, targetId, clientRawRolls } = params;
+  if (!isPlayerTurnActive(combat)) {
+    return { ok: false, error: "No es tu turno.", combat, character, events: [], combatEnded: false };
+  }
+  const econ = normalizeEconomy(combat.actionEconomy, character.speed || 30);
+  const spell = character.spells.find((s) => s.id === spellId);
+  if (!spell) {
+    return { ok: false, error: "Conjuro no encontrado en tu libro.", combat, character, events: [], combatEnded: false };
+  }
+
+  const isBonusSpell = /adicional|bonus/i.test(spell.castingTime || "");
+  if (isBonusSpell && econ.bonusActionUsed) {
+    return { ok: false, error: "Ya gastaste tu Acción Adicional (Bonus) este turno.", combat, character, events: [], combatEnded: false };
+  }
+  if (!isBonusSpell && econ.actionUsed) {
+    return { ok: false, error: "Ya gastaste tu Acción este turno.", combat, character, events: [], combatEnded: false };
+  }
+
+  const nextCombat = structuredClone(combat);
+  let nextChar = structuredClone(character);
+  const player = getPlayerUnit(nextCombat)!;
+  const map = nextCombat.battlemap;
+
+  // Check & consume spell slot if leveled spell
+  if (spell.level > 0) {
+    const slotKey = String(spell.level);
+    const slot = nextChar.spellSlots[slotKey];
+    if (!slot || slot.current <= 0) {
+      return {
+        ok: false,
+        error: `No te quedan espacios de conjuro de nivel ${spell.level}.`,
+        combat,
+        character,
+        events: [],
+        combatEnded: false,
+      };
+    }
+    slot.current -= 1;
+  }
+
+  const meta = inferSpellTacticalMeta(spell);
+  const spellAbility = nextChar.spellcastingAbility || (nextChar.abilities.int >= nextChar.abilities.wis && nextChar.abilities.int >= nextChar.abilities.cha ? "int" : nextChar.abilities.wis >= nextChar.abilities.cha ? "wis" : "cha");
+  const spellMod = abilityModifier(nextChar.abilities[spellAbility]);
+  const prof = proficiencyBonus(nextChar.level);
+  const spellAttackBonus = spellMod + prof;
+  const spellSaveDc = 8 + prof + spellMod;
+
+  const px = player.x ?? 0;
+  const py = player.y ?? 0;
+  const distFt = tileDistanceFt({ x: px, y: py }, { x: targetX, y: targetY });
+  if (meta.rangeFt > 0 && distFt > meta.rangeFt) {
+    return {
+      ok: false,
+      error: `${spell.name} tiene un alcance de ${meta.rangeFt} pies (objetivo a ${distFt} pies).`,
+      combat,
+      character,
+      events: [],
+      combatEnded: false,
+    };
+  }
+
+  nextCombat.actionEconomy = isBonusSpell
+    ? { ...econ, bonusActionUsed: true }
+    : { ...econ, actionUsed: true };
+
+  const events: string[] = [];
+  let rollResult: RollResult | undefined;
+
+  const diceFormula = spell.damageDice || (spell.level === 0 ? "1d10" : `${spell.level + 1}d6`);
+
+  if (meta.isHealing) {
+    const healRoll = rollFormula(
+      `${diceFormula}${spellMod > 0 ? `+${spellMod}` : ""}`,
+      clientRawRolls
+    );
+    const healAmt = Math.max(1, healRoll.total);
+    const targetUnit =
+      (targetId && nextCombat.combatants.find((c) => c.id === targetId && c.kind !== "enemy")) ||
+      player;
+
+    if (targetUnit.kind === "player") {
+      nextChar = applyCharacterPatch(nextChar, { hpDelta: healAmt }).character;
+      player.currentHp = nextChar.currentHp;
+    } else {
+      targetUnit.currentHp = Math.min(targetUnit.maxHp, targetUnit.currentHp + healAmt);
+    }
+
+    rollResult = {
+      rollId: crypto.randomUUID(),
+      label: `${spell.name} (Curación)`,
+      diceFormula: healRoll.normalized,
+      rawRolls: healRoll.rawRolls,
+      chosenRoll: healRoll.rawRolls.reduce((a, b) => a + b, 0),
+      modifier: healRoll.modifier,
+      total: healAmt,
+      critical: null,
+      advantage: "normal",
+      reason: `Conjuro de curación sobre ${targetUnit.name}`,
+    };
+    events.push(`✨ ${spell.name}: curas +${healAmt} PG a ${targetUnit.name} (${targetUnit.currentHp}/${targetUnit.maxHp}).`);
+  } else if (meta.shape === "single") {
+    const target =
+      (targetId && nextCombat.combatants.find((c) => c.id === targetId && c.kind === "enemy" && c.currentHp > 0)) ||
+      nextCombat.combatants.find((c) => c.kind === "enemy" && c.currentHp > 0 && c.x === targetX && c.y === targetY);
+    if (!target) {
+      return {
+        ok: false,
+        error: `Selecciona un enemigo válido para lanzar ${spell.name}.`,
+        combat,
+        character,
+        events: [],
+        combatEnded: false,
+      };
+    }
+
+    const d20 = rollD20("normal", clientRawRolls);
+    const total = d20.chosen + spellAttackBonus;
+    const hit = d20.critical === "nat20" || (d20.critical !== "nat1" && total >= target.ac);
+    let damageRoll: RollResult["damageRoll"] = undefined;
+
+    if (hit) {
+      const expr = d20.critical === "nat20" ? doubleDice(diceFormula) : diceFormula;
+      const dmg = rollFormula(expr);
+      const totalDmg = Math.max(1, dmg.total);
+      target.currentHp = Math.max(0, target.currentHp - totalDmg);
+      target.morale = computeEnemyMorale(target);
+      damageRoll = {
+        formula: dmg.normalized,
+        total: totalDmg,
+        damageType: "mágico",
+      };
+      events.push(
+        `✨ ${spell.name} → ${target.name} (${total} vs CA ${target.ac}): ${d20.critical === "nat20" ? "¡CRÍTICO! " : ""}-${totalDmg} PG (${target.currentHp}/${target.maxHp}).`
+      );
+      if (target.currentHp === 0) {
+        events.push(`💀 ¡${target.name} cae derrotado por ${spell.name}!`);
+      }
+    } else {
+      events.push(`💨 ${spell.name} → ${target.name} (${total} vs CA ${target.ac}): el conjuro falla.`);
+    }
+
+    rollResult = {
+      rollId: crypto.randomUUID(),
+      label: `${spell.name} → ${target.name}`,
+      diceFormula: `1d20${formatMod(spellAttackBonus)}`,
+      rawRolls: d20.rawRolls,
+      chosenRoll: d20.chosen,
+      modifier: spellAttackBonus,
+      total,
+      dc: target.ac,
+      success: hit,
+      critical: d20.critical,
+      advantage: "normal",
+      damageRoll,
+      reason: `Ataque de conjuro (${spell.school})`,
+    };
+  } else {
+    // AoE Spell (Sphere / Cone / Line) -> roll spell damage once, each enemy inside makes a Saving Throw!
+    const affectedTiles = map
+      ? getSpellAffectedTiles({
+          shape: meta.shape,
+          casterX: px,
+          casterY: py,
+          targetX,
+          targetY,
+          radiusFt: meta.radiusFt,
+          lengthFt: meta.lengthFt,
+          cols: map.cols,
+          rows: map.rows,
+        })
+      : [];
+
+    const tileSet = new Set(affectedTiles.map((t) => `${t.x},${t.y}`));
+    const victims = nextCombat.combatants.filter(
+      (c) =>
+        c.kind === "enemy" &&
+        c.currentHp > 0 &&
+        typeof c.x === "number" &&
+        typeof c.y === "number" &&
+        tileSet.has(`${c.x},${c.y}`)
+    );
+
+    const dmgRoll = rollFormula(diceFormula, clientRawRolls);
+    const fullDmg = Math.max(1, dmgRoll.total);
+
+    rollResult = {
+      rollId: crypto.randomUUID(),
+      label: `${spell.name} (Área · CD ${spellSaveDc})`,
+      diceFormula: dmgRoll.normalized,
+      rawRolls: dmgRoll.rawRolls,
+      chosenRoll: fullDmg,
+      modifier: dmgRoll.modifier,
+      total: fullDmg,
+      critical: null,
+      advantage: "normal",
+      reason: `Conjuro de área (${victims.length} objetivos afectados, Salvación CD ${spellSaveDc})`,
+    };
+
+    if (victims.length === 0) {
+      events.push(`✨ Lanzas ${spell.name} sobre el área (ningún enemigo dentro de la zona).`);
+    } else {
+      for (const v of victims) {
+        const saveRoll = randomDie(20) + 1;
+        const saved = saveRoll >= spellSaveDc;
+        const dealt = saved ? Math.max(1, Math.floor(fullDmg / 2)) : fullDmg;
+        v.currentHp = Math.max(0, v.currentHp - dealt);
+        v.morale = computeEnemyMorale(v);
+        events.push(
+          `🔥 ${spell.name} sobre ${v.name}: Salvación ${saveRoll} vs CD ${spellSaveDc} (${saved ? "mitad" : "falla"}) → -${dealt} PG (${v.currentHp}/${v.maxHp}).`
+        );
+        if (v.currentHp === 0) {
+          events.push(`💀 ¡${v.name} cae calcinado/derrotado!`);
+        }
+      }
+    }
+
+    // BG3 Synergy: Paint fire/grease surfaces on affected walkable tiles!
+    if (map && meta.surfaceCreated) {
+      const existing = map.surfaces || [];
+      for (const t of affectedTiles.slice(0, 12)) {
+        const blocked = map.props.some((p) => p.blocksMovement && p.x === t.x && p.y === t.y);
+        if (blocked) continue;
+        const idx = existing.findIndex((s) => s.x === t.x && s.y === t.y);
+        if (idx >= 0) existing[idx].type = meta.surfaceCreated;
+        else existing.push({ id: crypto.randomUUID(), type: meta.surfaceCreated, x: t.x, y: t.y });
+      }
+      map.surfaces = existing;
+    }
+  }
+
+  const remaining = nextCombat.combatants.filter((c) => c.kind === "enemy" && c.currentHp > 0);
+  let combatEnded = false;
+  let xpAwarded = 0;
+  if (remaining.length === 0) {
+    combatEnded = true;
+    xpAwarded = nextCombat.combatants.filter((c) => c.kind === "enemy").length * 75;
+    nextChar = applyCharacterPatch(nextChar, { xpDelta: xpAwarded }).character;
+    nextCombat.active = false;
+    nextCombat.phase = "ended";
+    events.push(`🏆 ¡Victoria! Todos los enemigos han caído (+${xpAwarded} PX).`);
+  }
+
+  nextCombat.recentEvents = [...(nextCombat.recentEvents || []), ...events].slice(-8);
+  return { ok: true, combat: nextCombat, character: nextChar, rollResult, events, combatEnded, xpAwarded };
+}
+
+/**
+ * Quick Weapon Swap during combat (Free object interaction in 5e!).
+ */
+export function executeSwapWeapon(
+  combat: CombatState,
+  character: Character,
+  weaponId: string
+): CombatActionResult {
+  const nextChar = structuredClone(character);
+  const targetWeapon = nextChar.inventory.find((i) => i.id === weaponId && i.type === "weapon");
+  if (!targetWeapon) {
+    return { ok: false, error: "Arma no encontrada.", combat, character, events: [], combatEnded: false };
+  }
+  for (const item of nextChar.inventory) {
+    if (item.type === "weapon") {
+      item.equipped = item.id === weaponId;
+    }
+  }
+  const nextCombat = structuredClone(combat);
+  const events = [`⚔️ Desenvainas ${targetWeapon.name} (${getWeaponRangeInfo(targetWeapon).label}).`];
+  nextCombat.recentEvents = [...(nextCombat.recentEvents || []), ...events].slice(-8);
+  return { ok: true, combat: nextCombat, character: nextChar, events, combatEnded: false };
 }

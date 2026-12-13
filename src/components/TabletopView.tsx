@@ -26,12 +26,17 @@ import {
   VolumeX,
 } from "lucide-react";
 import { ambientAudio, detectAmbientScene } from "@/lib/ambientAudio";
+import { sfxAudio } from "@/lib/sfxAudio";
+import { getWeaponRangeInfo } from "@/lib/battlemap";
 import { normalizeEconomy } from "@/lib/combatEngine";
-import { getPassivePerception } from "@/lib/rules";
+import { computeAutoAdvantage, getPassivePerception, xpForNextLevel } from "@/lib/rules";
+import { inferSpellTacticalMeta } from "@/lib/spellTemplates";
 import { CONDITIONS } from "@/lib/srd5e";
 import {
   AbilityKey,
   BattlemapBiome,
+  BattlemapPropType,
+  BattlemapSurfaceType,
   CampaignBundle,
   CampaignLethality,
   CampaignTone,
@@ -39,16 +44,18 @@ import {
   ContentRating,
   RollResult,
   SkillKey,
+  Spell,
 } from "@/types/game";
 import { CharacterModal } from "./CharacterModal";
 import { CombatActionDock } from "./CombatActionDock";
 import { CompendiumCategory, CompendiumModal } from "./CompendiumModal";
 import { DieSides } from "./Dice3DCanvas";
-import { DiceRollerOverlay } from "./DiceRollerOverlay";
+import { DiceRollerOverlay, DiceTrayRequest } from "./DiceRollerOverlay";
 import { InitiativeRibbon } from "./InitiativeRibbon";
+import { LevelUpModal } from "./LevelUpModal";
 import { PendingRollCard } from "./PendingRollCard";
 import { LoreIndex, RichChronicleText } from "./RichChronicleText";
-import { TacticalBattlemap3D } from "./TacticalBattlemap3D";
+import { BoardVfxEvent, TacticalBattlemap2D } from "./TacticalBattlemap2D";
 
 interface TabletopViewProps {
   initialBundle: CampaignBundle;
@@ -171,13 +178,9 @@ export function TabletopView({
   const [streamingText, setStreamingText] = useState("");
   const [streamingRoll, setStreamingRoll] = useState<RollResult | null>(null);
   const [streamingStateChanges, setStreamingStateChanges] = useState<string[]>([]);
-  const [diceOverlay, setDiceOverlay] = useState<{
-    rolling: boolean;
-    label: string;
-    sidesHint?: DieSides;
-    dc?: number;
-    result: RollResult | null;
-  }>({ rolling: false, label: "", sidesHint: 20, result: null });
+  const [diceTrayRequest, setDiceTrayRequest] = useState<DiceTrayRequest | null>(null);
+  const [diceTrayResult, setDiceTrayResult] = useState<RollResult | null>(null);
+  const [diceTrayResolving, setDiceTrayResolving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [audioEnabled, setAudioEnabled] = useState(false);
 
@@ -185,11 +188,25 @@ export function TabletopView({
   const [compendiumOpen, setCompendiumOpen] = useState(false);
   const [compendiumCategory, setCompendiumCategory] = useState<CompendiumCategory>("all");
   const [characterModalOpen, setCharacterModalOpen] = useState(false);
+  const [levelUpOpen, setLevelUpOpen] = useState(false);
   const [showDiceBar, setShowDiceBar] = useState(false);
   const [selectedTargetId, setSelectedTargetId] = useState<string | null>(null);
+  const [activeSpell, setActiveSpell] = useState<Spell | null>(null);
+  const [shoveMode, setShoveMode] = useState(false);
+  const [vfxQueue, setVfxQueue] = useState<BoardVfxEvent[]>([]);
   const [combatViewMode, setCombatViewMode] = useState<"board" | "chronicle">("board");
   const [combatChatOpen, setCombatChatOpen] = useState(true);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  const pushBoardVfx = (ev: Omit<BoardVfxEvent, "id">) => {
+    setVfxQueue((prev) => [...prev.slice(-10), { ...ev, id: crypto.randomUUID() }]);
+  };
+
+  const closeDiceTray = () => {
+    setDiceTrayRequest(null);
+    setDiceTrayResult(null);
+    setDiceTrayResolving(false);
+  };
 
   // Global Ctrl+K / Cmd+K shortcut for the Compendium Wiki!
   useEffect(() => {
@@ -235,11 +252,11 @@ export function TabletopView({
   };
 
   const loreIndex: LoreIndex = {
-    npcs: bundle.npcs,
-    locations: bundle.locations,
+    npcs: bundle.npcs.filter((n) => n.statblock?.discovered !== false),
+    locations: bundle.locations.filter((l) => l.discovered !== false),
     items: bundle.character.inventory,
     spells: bundle.character.spells,
-    quests: bundle.quests,
+    quests: bundle.quests.filter((q) => q.status !== "unoffered" && q.status !== "declined"),
   };
 
   const openCompendium = (cat: CompendiumCategory = "all") => {
@@ -340,27 +357,36 @@ export function TabletopView({
     }
   };
 
-  const handleResolvePendingRoll = async () => {
-    const pendingMeta = bundle.campaign.pendingRoll;
+  const parseFormulaDice = (
+    formula?: string,
+    fallbackSides: DieSides = 20
+  ): { count: number; sides: DieSides } => {
+    if (!formula) return { count: 1, sides: fallbackSides };
+    const m = formula.toLowerCase().replace(/\s+/g, "").match(/^(\d*)d(\d+)/);
+    if (!m) return { count: 1, sides: fallbackSides };
+    const count = Math.max(1, Math.min(6, parseInt(m[1] || "1", 10)));
+    const s = parseInt(m[2], 10);
+    const sides: DieSides =
+      s === 4 || s === 6 || s === 8 || s === 10 || s === 12 || s === 20 || s === 100
+        ? s
+        : fallbackSides;
+    return { count, sides };
+  };
+
+  const executePendingRollWithRaw = async (clientRawRolls: number[]) => {
     setRolling(true);
+    setDiceTrayResolving(true);
     setError(null);
     setStreamingText("");
     setStreamingRoll(null);
     setStreamingStateChanges([]);
-    setPhaseLabel("Lanzando dado y calculando consecuencias...");
-    setDiceOverlay({
-      rolling: true,
-      label: pendingMeta?.label || "Tirada d20",
-      sidesHint: 20,
-      dc: pendingMeta?.dc,
-      result: null,
-    });
+    setPhaseLabel("Calculando consecuencias del dado físico...");
 
     try {
       const res = await fetch(`/api/campaigns/${bundle.campaign.id}/roll`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ stream: true }),
+        body: JSON.stringify({ stream: true, clientRawRolls }),
       });
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
@@ -370,12 +396,8 @@ export function TabletopView({
       await consumeSSEStream(res, {
         onRoll: (roll) => {
           setStreamingRoll(roll);
-          setDiceOverlay({
-            rolling: false,
-            label: roll.label,
-            dc: roll.dc,
-            result: roll,
-          });
+          setDiceTrayResult(roll);
+          setDiceTrayResolving(false);
         },
         onPhase: (p) => setPhaseLabel(p),
         onState: (changes) => setStreamingStateChanges(changes),
@@ -386,20 +408,45 @@ export function TabletopView({
         },
         onError: (msg) => {
           setError(msg);
-          setDiceOverlay({ rolling: false, label: "", result: null });
+          closeDiceTray();
           resetStreamState();
         },
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Error resolviendo tirada");
-      setDiceOverlay({ rolling: false, label: "", result: null });
+      closeDiceTray();
       resetStreamState();
     } finally {
       setRolling(false);
+      setDiceTrayResolving(false);
     }
   };
 
-  const handleManualRoll = async (payload: {
+  const handleResolvePendingRoll = () => {
+    const pendingMeta = bundle.campaign.pendingRoll;
+    if (!pendingMeta || busy || rolling) return;
+    const autoAdv = computeAutoAdvantage(bundle.character, pendingMeta);
+    const { count, sides } =
+      pendingMeta.kind === "damage" && pendingMeta.formula
+        ? parseFormulaDice(pendingMeta.formula, 6)
+        : { count: 1, sides: 20 as DieSides };
+
+    setDiceTrayResult(null);
+    setDiceTrayResolving(false);
+    setDiceTrayRequest({
+      id: crypto.randomUUID(),
+      label: pendingMeta.label || "Tirada d20",
+      sides,
+      count,
+      advantage: sides === 20 ? autoAdv.mode : "normal",
+      dc: pendingMeta.dc,
+      onThrowComplete: (rawRolls) => {
+        void executePendingRollWithRaw(rawRolls);
+      },
+    });
+  };
+
+  const handleManualRoll = (payload: {
     kind: "skill" | "ability" | "saving_throw" | "damage";
     label: string;
     ability?: AbilityKey;
@@ -407,86 +454,97 @@ export function TabletopView({
     formula?: string;
     sidesHint?: DieSides;
   }) => {
-    setBusy(true);
-    setError(null);
-    setDiceOverlay({
-      rolling: true,
+    if (busy || rolling) return;
+    const { count, sides } = payload.formula
+      ? parseFormulaDice(payload.formula, payload.sidesHint ?? 20)
+      : { count: 1, sides: payload.sidesHint ?? (20 as DieSides) };
+
+    setDiceTrayResult(null);
+    setDiceTrayResolving(false);
+    setDiceTrayRequest({
+      id: crypto.randomUUID(),
       label: payload.label,
-      sidesHint: payload.sidesHint ?? 20,
-      result: null,
+      sides,
+      count,
+      advantage: "normal",
+      onThrowComplete: async (clientRawRolls) => {
+        setBusy(true);
+        setDiceTrayResolving(true);
+        setError(null);
+        try {
+          const res = await fetch(`/api/campaigns/${bundle.campaign.id}/roll`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              clientRawRolls,
+              manualRoll: {
+                kind: payload.kind,
+                label: payload.label,
+                ability: payload.ability,
+                skill: payload.skill,
+                formula: payload.formula,
+              },
+            }),
+          });
+          const data = await res.json();
+          if (data.rollResult) {
+            setDiceTrayResult(data.rollResult);
+          } else {
+            closeDiceTray();
+          }
+          if (data.bundle) setBundle(data.bundle);
+        } catch (err) {
+          closeDiceTray();
+          setError(err instanceof Error ? err.message : "Error en tirada manual");
+        } finally {
+          setBusy(false);
+          setDiceTrayResolving(false);
+        }
+      },
     });
-    try {
-      const res = await fetch(`/api/campaigns/${bundle.campaign.id}/roll`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          manualRoll: {
-            kind: payload.kind,
-            label: payload.label,
-            ability: payload.ability,
-            skill: payload.skill,
-            formula: payload.formula,
-          },
-        }),
-      });
-      const data = await res.json();
-      if (data.rollResult) {
-        setDiceOverlay({
-          rolling: false,
-          label: data.rollResult.label,
-          sidesHint: payload.sidesHint ?? 20,
-          result: data.rollResult,
-        });
-      } else {
-        setDiceOverlay({ rolling: false, label: "", sidesHint: 20, result: null });
-      }
-      if (data.bundle) setBundle(data.bundle);
-    } catch (err) {
-      setDiceOverlay({ rolling: false, label: "", sidesHint: 20, result: null });
-      setError(err instanceof Error ? err.message : "Error en tirada manual");
-    } finally {
-      setBusy(false);
-    }
   };
 
-  const handleDeathSave = async () => {
-    setBusy(true);
-    setError(null);
-    setDiceOverlay({
-      rolling: true,
+  const handleDeathSave = () => {
+    if (busy || rolling) return;
+    setDiceTrayResult(null);
+    setDiceTrayResolving(false);
+    setDiceTrayRequest({
+      id: crypto.randomUUID(),
       label: "Salvación contra Muerte",
-      sidesHint: 20,
+      sides: 20,
+      count: 1,
       dc: 10,
-      result: null,
+      advantage: "normal",
+      onThrowComplete: async (clientRawRolls) => {
+        setBusy(true);
+        setDiceTrayResolving(true);
+        setError(null);
+        try {
+          const res = await fetch(`/api/campaigns/${bundle.campaign.id}/roll`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ deathSave: true, clientRawRolls }),
+          });
+          const data = await res.json();
+          if (data.rollResult) setDiceTrayResult(data.rollResult);
+          if (data.bundle) setBundle(data.bundle);
+        } catch (err) {
+          closeDiceTray();
+          setError(err instanceof Error ? err.message : "Error en salvación contra muerte");
+        } finally {
+          setBusy(false);
+          setDiceTrayResolving(false);
+        }
+      },
     });
-    try {
-      const res = await fetch(`/api/campaigns/${bundle.campaign.id}/roll`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ deathSave: true }),
-      });
-      const data = await res.json();
-      if (data.rollResult) {
-        setDiceOverlay({
-          rolling: false,
-          label: "Salvación contra Muerte",
-          sidesHint: 20,
-          dc: 10,
-          result: data.rollResult,
-        });
-      }
-      if (data.bundle) setBundle(data.bundle);
-    } catch (err) {
-      setDiceOverlay({ rolling: false, label: "", sidesHint: 20, result: null });
-      setError(err instanceof Error ? err.message : "Error en salvación contra muerte");
-    } finally {
-      setBusy(false);
-    }
   };
 
-  const runCombatAction = async (payload: {
+  const dispatchCombatAction = async (payload: {
     type:
       | "weapon_attack"
+      | "shove"
+      | "cast_spell"
+      | "swap_weapon"
       | "move"
       | "grid_move"
       | "move_ability"
@@ -497,9 +555,13 @@ export function TabletopView({
       | "reposition_token"
       | "set_token_asset"
       | "set_map_biome"
-      | "set_map_floor";
+      | "set_map_floor"
+      | "toggle_prop"
+      | "toggle_surface";
     targetId?: string;
     combatantId?: string;
+    spellId?: string;
+    weaponId?: string;
     reckless?: boolean;
     zone?: CombatZone;
     x?: number;
@@ -508,27 +570,21 @@ export function TabletopView({
     floorImageUrl?: string | null;
     tokenModelUrl?: string | null;
     tokenImageUrl?: string | null;
+    propType?: BattlemapPropType | null;
+    surfaceType?: BattlemapSurfaceType | null;
+    clientRawRolls?: number[];
     move?: "dodge" | "disengage" | "dash" | "hide" | "second_wind" | "rage" | "potion";
   }) => {
-    if (busy || rolling) return;
     setBusy(true);
     setError(null);
     setStreamingText("");
     setStreamingRoll(null);
     setStreamingStateChanges([]);
 
-    const rollsDice =
-      payload.type === "weapon_attack" ||
-      (payload.type === "move_ability" && payload.move === "hide");
-
-    if (rollsDice) {
-      setDiceOverlay({
-        rolling: true,
-        label: payload.type === "weapon_attack" ? "Tirada de Ataque 3D" : "Sigilo 3D",
-        sidesHint: 20,
-        result: null,
-      });
-    }
+    const playerBefore = bundle.campaign.combatState.combatants.find((c) => c.kind === "player");
+    const targetBefore = payload.targetId
+      ? bundle.campaign.combatState.combatants.find((c) => c.id === payload.targetId)
+      : undefined;
 
     setPhaseLabel(
       payload.type === "end_turn"
@@ -536,10 +592,12 @@ export function TabletopView({
         : payload.type === "sync_combatants"
           ? "Detectando enemigos y aliados de la escena..."
           : payload.type === "grid_move"
-            ? "Desplazando ficha en el tablero 3D..."
+            ? "Desplazando ficha en el tablero 2D..."
             : payload.type === "weapon_attack"
               ? "Resolviendo impacto de combate..."
-              : "Aplicando maniobra táctica..."
+              : payload.type === "cast_spell"
+                ? "Canalizando conjuro..."
+                : "Aplicando maniobra táctica..."
     );
 
     try {
@@ -556,13 +614,68 @@ export function TabletopView({
       await consumeSSEStream(res, {
         onRoll: (roll) => {
           setStreamingRoll(roll);
-          setDiceOverlay({
-            rolling: false,
-            label: roll.label,
-            sidesHint: 20,
-            dc: roll.dc,
-            result: roll,
-          });
+          setDiceTrayResult(roll);
+          setDiceTrayResolving(false);
+
+          // Spawn juicy 2D Canvas VFX on attacks, shoves, and spells!
+          if (playerBefore && typeof playerBefore.x === "number" && typeof playerBefore.y === "number") {
+            const tx =
+              typeof payload.x === "number"
+                ? payload.x
+                : (targetBefore?.x ?? playerBefore.x);
+            const ty =
+              typeof payload.y === "number"
+                ? payload.y
+                : (targetBefore?.y ?? playerBefore.y);
+
+            if (payload.type === "weapon_attack") {
+              const weapon = bundle.character.inventory.find((i) => i.type === "weapon" && i.equipped);
+              const ranged = getWeaponRangeInfo(weapon).isRanged;
+              if (ranged) sfxAudio.playArrow();
+              else sfxAudio.playSlash(roll.critical === "nat20");
+              const hitText = roll.success
+                ? `${roll.critical === "nat20" ? "¡CRÍTICO! " : ""}-${roll.damageRoll?.total ?? "?"}`
+                : "FALLO";
+              pushBoardVfx({
+                kind: ranged ? "arrow" : "slash",
+                fromX: playerBefore.x,
+                fromY: playerBefore.y,
+                toX: tx,
+                toY: ty,
+                color: roll.success ? (roll.critical === "nat20" ? "#fde047" : "#fb7185") : "#a8a29e",
+                text: hitText,
+              });
+            } else if (payload.type === "shove") {
+              sfxAudio.playSlash(false);
+              pushBoardVfx({
+                kind: "shove",
+                fromX: playerBefore.x,
+                fromY: playerBefore.y,
+                toX: tx,
+                toY: ty,
+                color: roll.success ? "#f4d48c" : "#a8a29e",
+                text: roll.success ? "¡EMPUJADO!" : "RESISTE",
+              });
+            } else if (payload.type === "cast_spell") {
+              sfxAudio.playSpell();
+              const sp = bundle.character.spells.find((s) => s.id === payload.spellId);
+              const meta = sp ? inferSpellTacticalMeta(sp) : null;
+              pushBoardVfx({
+                kind: "spell",
+                fromX: playerBefore.x,
+                fromY: playerBefore.y,
+                toX: tx,
+                toY: ty,
+                color: meta?.color || "#a78bfa",
+                radiusFt: meta?.radiusFt || 10,
+                text: meta?.isHealing
+                  ? `+${roll.total} PG`
+                  : roll.success === false
+                    ? "FALLO"
+                    : `-${roll.damageRoll?.total ?? roll.total}`,
+              });
+            }
+          }
         },
         onPhase: (p) => setPhaseLabel(p),
         onState: (changes) => setStreamingStateChanges(changes),
@@ -573,21 +686,112 @@ export function TabletopView({
         },
         onError: (msg) => {
           setError(msg);
-          if (rollsDice) {
-            setDiceOverlay({ rolling: false, label: "", sidesHint: 20, result: null });
-          }
+          closeDiceTray();
           resetStreamState();
         },
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Error de combate");
-      if (rollsDice) {
-        setDiceOverlay({ rolling: false, label: "", sidesHint: 20, result: null });
-      }
+      closeDiceTray();
       resetStreamState();
     } finally {
       setBusy(false);
+      setDiceTrayResolving(false);
     }
+  };
+
+  const runCombatAction = (payload: Parameters<typeof dispatchCombatAction>[0]) => {
+    if (busy || rolling) return;
+
+    // Clear active targeting modes on action
+    setActiveSpell(null);
+    setShoveMode(false);
+
+    // If this action involves a die roll, open the STATIC Grab-and-Throw 3D Dice Tray FIRST!
+    if (payload.type === "weapon_attack") {
+      const target = bundle.campaign.combatState.combatants.find((c) => c.id === payload.targetId);
+      const playerUnit = bundle.campaign.combatState.combatants.find((c) => c.kind === "player");
+      const adv =
+        playerUnit?.hidden || payload.reckless || target?.conditions.includes("prone")
+          ? "advantage"
+          : "normal";
+      setDiceTrayResult(null);
+      setDiceTrayResolving(false);
+      setDiceTrayRequest({
+        id: crypto.randomUUID(),
+        label: `Ataque → ${target?.name || "Enemigo"}`,
+        sides: 20,
+        count: 1,
+        advantage: adv,
+        dc: target?.ac,
+        onThrowComplete: (rawRolls) => {
+          setDiceTrayResolving(true);
+          void dispatchCombatAction({ ...payload, clientRawRolls: rawRolls });
+        },
+      });
+      return;
+    }
+
+    if (payload.type === "shove") {
+      const target = bundle.campaign.combatState.combatants.find((c) => c.id === payload.targetId);
+      setDiceTrayResult(null);
+      setDiceTrayResolving(false);
+      setDiceTrayRequest({
+        id: crypto.randomUUID(),
+        label: `Empujar (Atletismo) → ${target?.name || "Enemigo"}`,
+        sides: 20,
+        count: 1,
+        advantage: "normal",
+        onThrowComplete: (rawRolls) => {
+          setDiceTrayResolving(true);
+          void dispatchCombatAction({ ...payload, clientRawRolls: rawRolls });
+        },
+      });
+      return;
+    }
+
+    if (payload.type === "cast_spell" && payload.spellId) {
+      const sp = bundle.character.spells.find((s) => s.id === payload.spellId);
+      const meta = sp ? inferSpellTacticalMeta(sp) : null;
+      const isSingleAttack = meta && !meta.isHealing && meta.shape === "single";
+      const { count, sides } = isSingleAttack
+        ? { count: 1, sides: 20 as DieSides }
+        : parseFormulaDice(sp?.damageDice || "2d6", 6);
+      setDiceTrayResult(null);
+      setDiceTrayResolving(false);
+      setDiceTrayRequest({
+        id: crypto.randomUUID(),
+        label: sp ? `Conjuro: ${sp.name}` : "Conjuro",
+        sides,
+        count,
+        advantage: "normal",
+        onThrowComplete: (rawRolls) => {
+          setDiceTrayResolving(true);
+          void dispatchCombatAction({ ...payload, clientRawRolls: rawRolls });
+        },
+      });
+      return;
+    }
+
+    if (payload.type === "move_ability" && payload.move === "hide") {
+      setDiceTrayResult(null);
+      setDiceTrayResolving(false);
+      setDiceTrayRequest({
+        id: crypto.randomUUID(),
+        label: "Ocultarse (Sigilo)",
+        sides: 20,
+        count: 1,
+        dc: 12,
+        advantage: "normal",
+        onThrowComplete: (rawRolls) => {
+          setDiceTrayResolving(true);
+          void dispatchCombatAction({ ...payload, clientRawRolls: rawRolls });
+        },
+      });
+      return;
+    }
+
+    void dispatchCombatAction(payload);
   };
 
   const patchCampaign = async (body: Record<string, unknown>) => {
@@ -617,6 +821,57 @@ export function TabletopView({
       const data = await res.json();
       if (data.bundle) setBundle(data.bundle);
     } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleForgeNextChronicle = async () => {
+    if (busy || rolling) return;
+    setBusy(true);
+    setError(null);
+    setPhaseLabel("Forjando la siguiente Crónica (Arco siguiente)...");
+    try {
+      const res = await fetch(`/api/campaigns/${bundle.campaign.id}/next-chronicle`, {
+        method: "POST",
+      });
+      if (!res.ok || !res.body) {
+        throw new Error("No se pudo iniciar la siguiente crónica.");
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const blocks = buffer.split("\n\n");
+        buffer = blocks.pop() || "";
+        for (const block of blocks) {
+          let ev = "message";
+          let dataStr = "";
+          for (const line of block.split("\n")) {
+            if (line.startsWith("event:")) ev = line.slice(6).trim();
+            else if (line.startsWith("data:")) dataStr += line.slice(5).trim();
+          }
+          if (!dataStr) continue;
+          try {
+            const parsed = JSON.parse(dataStr);
+            if (ev === "progress") {
+              setPhaseLabel(`Crónica (${parsed.phase}/${parsed.totalPhases}): ${parsed.title}`);
+            } else if (ev === "done" && parsed.bundle) {
+              setBundle(parsed.bundle);
+            } else if (ev === "error") {
+              setError(parsed.error || "Error forjando la siguiente crónica.");
+            }
+          } catch {
+            // ignore
+          }
+        }
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Error forjando la siguiente crónica.");
+    } finally {
+      setPhaseLabel(null);
       setBusy(false);
     }
   };
@@ -825,7 +1080,7 @@ export function TabletopView({
                 }`}
               >
                 <Box className="h-3.5 w-3.5" />
-                {combatViewMode === "board" ? "Tablero 3D" : "Ver Tablero 3D"}
+                {combatViewMode === "board" ? "Tablero 2D" : "Ver Tablero 2D"}
               </button>
               {combatViewMode === "board" && (
                 <button
@@ -842,6 +1097,15 @@ export function TabletopView({
               )}
             </>
           )}
+          {bundle.character.xp >= xpForNextLevel(bundle.character.level) && (
+            <button
+              type="button"
+              onClick={() => setLevelUpOpen(true)}
+              className="brass-button inline-flex animate-pulse items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold cursor-pointer"
+            >
+              <Sparkles className="h-3.5 w-3.5" /> ¡Subir a Nv.{bundle.character.level + 1}!
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setCharacterModalOpen(true)}
@@ -854,8 +1118,19 @@ export function TabletopView({
             onClick={() => openCompendium("npcs")}
             className="brass-pill inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-stone-200 hover:text-amber-100 cursor-pointer"
           >
-            <Compass className="h-3.5 w-3.5 text-[#e6be72]" /> Wiki ({bundle.npcs.length} PNJ · {bundle.locations.length} Lug.)
+            <Compass className="h-3.5 w-3.5 text-[#e6be72]" /> Wiki (
+            {bundle.npcs.filter((n) => n.statblock?.discovered !== false).length} PNJ ·{" "}
+            {bundle.locations.filter((l) => l.discovered !== false).length} Lug.)
           </button>
+          <a
+            href="/api/manual/pdf"
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Abrir el Manual del Jugador D&D 5e y Atlas de Faerûn en PDF"
+            className="brass-pill inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-amber-200 hover:brightness-110"
+          >
+            <BookOpen className="h-3.5 w-3.5 text-[#e6be72]" /> Manual PDF
+          </a>
         </div>
       </div>
 
@@ -875,16 +1150,35 @@ export function TabletopView({
             <InitiativeRibbon combat={bundle.campaign.combatState} />
 
             <div className="relative min-h-0 flex-1">
-              <TacticalBattlemap3D
+              <TacticalBattlemap2D
                 combat={bundle.campaign.combatState}
                 character={bundle.character}
                 locationName={bundle.campaign.currentLocation}
                 selectedTargetId={selectedTargetId}
+                activeSpell={activeSpell}
+                shoveMode={shoveMode}
                 disabled={busy || rolling || Boolean(bundle.campaign.pendingRoll)}
+                vfxQueue={vfxQueue}
                 onSelectTarget={setSelectedTargetId}
+                onCancelTargeting={() => {
+                  setActiveSpell(null);
+                  setShoveMode(false);
+                }}
                 onGridMove={(x, y) => runCombatAction({ type: "grid_move", x, y })}
                 onWeaponAttack={(targetId) =>
                   runCombatAction({ type: "weapon_attack", targetId })
+                }
+                onShoveTarget={(targetId) =>
+                  runCombatAction({ type: "shove", targetId })
+                }
+                onCastSpell={(spell, x, y, targetId) =>
+                  runCombatAction({
+                    type: "cast_spell",
+                    spellId: spell.id,
+                    x,
+                    y,
+                    targetId,
+                  })
                 }
                 onSyncCombatants={() => runCombatAction({ type: "sync_combatants" })}
                 onEndCombatManual={() => runCombatAction({ type: "end_manual" })}
@@ -905,20 +1199,39 @@ export function TabletopView({
                 onSetMapFloor={(floorImageUrl) =>
                   runCombatAction({ type: "set_map_floor", floorImageUrl })
                 }
+                onToggleProp={(x, y, propType) =>
+                  runCombatAction({ type: "toggle_prop", x, y, propType })
+                }
+                onToggleSurface={(x, y, surfaceType) =>
+                  runCombatAction({ type: "toggle_surface", x, y, surfaceType })
+                }
               />
             </div>
 
-            {/* BG3-Style Tactical Action Bar pinned cleanly beneath the 3D board */}
+            {/* BG3-Style Tactical Action Bar pinned cleanly beneath the 2D board */}
             {!bundle.campaign.pendingRoll && (
               <div className="shrink-0 border-t border-amber-500/20 bg-black/55 px-3 pt-2.5 backdrop-blur-xl">
                 <CombatActionDock
                   combat={bundle.campaign.combatState}
                   character={bundle.character}
                   selectedTargetId={selectedTargetId}
+                  activeSpell={activeSpell}
+                  shoveMode={shoveMode}
                   disabled={busy || rolling || Boolean(bundle.campaign.pendingRoll)}
                   onWeaponAttack={(targetId, reckless) =>
                     runCombatAction({ type: "weapon_attack", targetId, reckless })
                   }
+                  onSwapWeapon={(weaponId) =>
+                    runCombatAction({ type: "swap_weapon", weaponId })
+                  }
+                  onToggleShoveMode={() => {
+                    setActiveSpell(null);
+                    setShoveMode((v) => !v);
+                  }}
+                  onSelectSpell={(spell) => {
+                    setShoveMode(false);
+                    setActiveSpell(spell);
+                  }}
                   onCombatMove={(move) =>
                     runCombatAction({ type: "move_ability", move })
                   }
@@ -957,6 +1270,8 @@ export function TabletopView({
                 }
 
                 if (msg.role === "system") {
+                  // Hidden Director directives are for the AI only (spoilers: secret clocks, off-screen agendas).
+                  if (msg.content.startsWith("[DIRECTOR]")) return null;
                   const isOocMsg = msg.content.startsWith("**[OOC Master]**");
                   return (
                     <div key={msg.id} className="mx-auto max-w-2xl">
@@ -1154,10 +1469,25 @@ export function TabletopView({
                 combat={bundle.campaign.combatState}
                 character={bundle.character}
                 selectedTargetId={selectedTargetId}
+                activeSpell={activeSpell}
+                shoveMode={shoveMode}
                 disabled={busy || rolling || Boolean(bundle.campaign.pendingRoll)}
                 onWeaponAttack={(targetId, reckless) =>
                   runCombatAction({ type: "weapon_attack", targetId, reckless })
                 }
+                onSwapWeapon={(weaponId) =>
+                  runCombatAction({ type: "swap_weapon", weaponId })
+                }
+                onToggleShoveMode={() => {
+                  setActiveSpell(null);
+                  setShoveMode((v) => !v);
+                  setCombatViewMode("board");
+                }}
+                onSelectSpell={(spell) => {
+                  setShoveMode(false);
+                  setActiveSpell(spell);
+                  if (spell) setCombatViewMode("board");
+                }}
                 onCombatMove={(move) =>
                   runCombatAction({ type: "move_ability", move })
                 }
@@ -1167,23 +1497,6 @@ export function TabletopView({
             )}
 
             <div className="mx-auto max-w-3xl space-y-2">
-              {!inCombat && !bundle.campaign.pendingRoll && suggestedActions.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {suggestedActions.map((act, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      disabled={busy || rolling}
-                      onClick={() => sendAction(act)}
-                      className="brass-pill inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs text-stone-200 transition hover:border-amber-400/60 hover:text-amber-100 disabled:opacity-40 cursor-pointer"
-                    >
-                      <Sparkles className="h-3 w-3 text-[#e6be72]" />
-                      {act}
-                    </button>
-                  ))}
-                </div>
-              )}
-
               {/* Optional Collapsible 3D Dice Tray (kept hidden by default for a clean screen!) */}
               {showDiceBar && (
                 <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-amber-500/20 bg-black/35 px-3 py-1.5 animate-fade-in">
@@ -1322,6 +1635,7 @@ export function TabletopView({
         onCreateChapter={() =>
           patchCampaign({ action: "create_chapter_summary" })
         }
+        onForgeNextChronicle={handleForgeNextChronicle}
         onUpdateMeta={(patch: {
           tone?: CampaignTone;
           lethality?: CampaignLethality;
@@ -1334,6 +1648,23 @@ export function TabletopView({
         }
         onUseConsumable={(itemId) =>
           patchCampaign({ action: "use_consumable", itemId })
+        }
+        onBuyItem={(itemName, priceGold, note) =>
+          patchCampaign({ action: "buy_item", itemName, priceGold, note })
+        }
+        onSellItem={(itemId, priceGold) =>
+          patchCampaign({ action: "sell_item", itemId, priceGold })
+        }
+      />
+
+      {/* Interactive D&D 5e Level Up Wizard */}
+      <LevelUpModal
+        open={levelUpOpen}
+        character={bundle.character}
+        busy={busy || rolling}
+        onClose={() => setLevelUpOpen(false)}
+        onConfirmLevelUp={(payload) =>
+          patchCampaign({ action: "level_up", ...payload })
         }
       />
 
@@ -1358,16 +1689,13 @@ export function TabletopView({
         onInsertAction={(text) => setInput(text)}
       />
 
-      {/* 3D Polyhedral Physics Dice Overlay */}
+      {/* 3D Polyhedral Interactive Physics Dice Tray */}
       <DiceRollerOverlay
-        rolling={diceOverlay.rolling}
-        label={diceOverlay.label}
-        sidesHint={diceOverlay.sidesHint}
-        dc={diceOverlay.dc}
-        result={diceOverlay.result}
-        onDismiss={() =>
-          setDiceOverlay({ rolling: false, label: "", sidesHint: 20, result: null })
-        }
+        request={diceTrayRequest}
+        result={diceTrayResult}
+        resolving={diceTrayResolving}
+        onDismiss={closeDiceTray}
+        onCancel={closeDiceTray}
       />
     </div>
   );

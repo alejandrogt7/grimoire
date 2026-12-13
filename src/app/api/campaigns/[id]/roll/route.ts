@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { resolveRollAndContinue } from "@/lib/ai/engine";
-import { addMessage, getCampaignBundle, saveCharacter } from "@/lib/db";
+import { addMessage, getCampaignBundle, saveCharacter, updateCampaign } from "@/lib/db";
 import { resolveDeathSave, resolvePendingRoll } from "@/lib/rules";
 import { AbilityKey, AdvantageMode, PendingRoll, SkillKey } from "@/types/game";
 
@@ -18,6 +18,7 @@ export async function POST(
     const { id } = await context.params;
     const body = (await req.json()) as {
       advantageOverride?: AdvantageMode;
+      clientRawRolls?: number[];
       stream?: boolean;
       deathSave?: boolean;
       manualRoll?: {
@@ -35,8 +36,25 @@ export async function POST(
       if (!bundle) {
         return NextResponse.json({ error: "Campaña no encontrada" }, { status: 404 });
       }
-      const res = resolveDeathSave(bundle.character);
+      const res = resolveDeathSave(bundle.character, body.clientRawRolls?.[0]);
       saveCharacter(res.character);
+      // Sync recovered HP back into active combat state so the player can act immediately!
+      if (bundle.campaign.combatState.active) {
+        const nextCombat = structuredClone(bundle.campaign.combatState);
+        const pUnit = nextCombat.combatants.find((c) => c.kind === "player");
+        if (pUnit) {
+          pUnit.currentHp = res.character.currentHp;
+          pUnit.conditions = [...res.character.conditions];
+        }
+        if (res.character.currentHp > 0 && nextCombat.actionEconomy) {
+          nextCombat.actionEconomy.actionUsed = false;
+          nextCombat.actionEconomy.bonusActionUsed = false;
+          nextCombat.actionEconomy.movementFtRemaining = Math.floor((res.character.speed || 30) / 2);
+          nextCombat.actionEconomy.movementRemaining = 1;
+          nextCombat.actionEconomy.movementUsed = false;
+        }
+        updateCampaign(id, { combatState: nextCombat });
+      }
       addMessage(id, "system", `**Salvación contra Muerte:** ${res.statusText}`, {
         rollResult: res.rollResult,
       });
@@ -55,17 +73,22 @@ export async function POST(
           { status: 404 }
         );
       }
-      const result = resolvePendingRoll(bundle.character, {
-        id: crypto.randomUUID(),
-        kind: body.manualRoll.kind,
-        label: body.manualRoll.label,
-        ability: body.manualRoll.ability,
-        skill: body.manualRoll.skill,
-        formula: body.manualRoll.formula,
-        advantage: body.manualRoll.advantage || "normal",
-        reason: "Tirada manual desde la hoja",
-        originalAction: "",
-      });
+      const result = resolvePendingRoll(
+        bundle.character,
+        {
+          id: crypto.randomUUID(),
+          kind: body.manualRoll.kind,
+          label: body.manualRoll.label,
+          ability: body.manualRoll.ability,
+          skill: body.manualRoll.skill,
+          formula: body.manualRoll.formula,
+          advantage: body.manualRoll.advantage || "normal",
+          reason: "Tirada manual desde la hoja",
+          originalAction: "",
+        },
+        undefined,
+        body.clientRawRolls
+      );
 
       addMessage(
         id,
@@ -88,6 +111,7 @@ export async function POST(
             const outcome = await resolveRollAndContinue({
               campaignId: id,
               advantageOverride: body.advantageOverride,
+              clientRawRolls: body.clientRawRolls,
               callbacks: {
                 onRollResolved: (roll) =>
                   controller.enqueue(sseEvent("roll", { roll })),
@@ -127,6 +151,7 @@ export async function POST(
     const outcome = await resolveRollAndContinue({
       campaignId: id,
       advantageOverride: body.advantageOverride,
+      clientRawRolls: body.clientRawRolls,
     });
     return NextResponse.json(outcome);
   } catch (err) {

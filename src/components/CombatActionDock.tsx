@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from "react";
 import {
   ArrowLeftRight,
+  Brain,
   EyeOff,
   FastForward,
   Flame,
@@ -10,16 +11,23 @@ import {
   Footprints,
   Hand,
   Heart,
+  ScrollText,
   Shield,
   Sparkles,
   Swords,
   Wind,
+  X,
 } from "lucide-react";
-import { getWeaponRangeInfo, tileDistanceFt } from "@/lib/battlemap";
+import { evaluateLineOfSightAndCover, getWeaponRangeInfo, tileDistanceFt } from "@/lib/battlemap";
+import { findReactionSpell, hitChance, reactionPrefs } from "@/lib/combatExtras";
+import { abilityModifier, getPrimaryAttackAbility, proficiencyBonus } from "@/lib/rules";
 import { isPlayerTurnActive, normalizeEconomy } from "@/lib/combatEngine";
 import { inferSpellTacticalMeta } from "@/lib/spellTemplates";
 import { SpellHoverCard } from "./SpellHoverCard";
-import { Character, CombatState, Spell } from "@/types/game";
+import { Character, CombatState, ReactionPrefs, Spell } from "@/types/game";
+
+const REACTION_SPELL_RE = /^(escudo arcano|escudo|shield)$|contra(?:conjuro|hechizo)|counterspell/i;
+const SELF_BUFF_RE = /armadura de mago|mage armor/i;
 
 const ROMAN = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX"];
 
@@ -39,6 +47,8 @@ interface CombatActionDockProps {
   ) => void;
   onToggleCover: () => void;
   onEndTurn: () => void;
+  onSetReactionPref?: (prefs: ReactionPrefs) => void;
+  onEndConcentration?: () => void;
 }
 
 export function CombatActionDock({
@@ -55,12 +65,15 @@ export function CombatActionDock({
   onCombatMove,
   onToggleCover,
   onEndTurn,
+  onSetReactionPref,
+  onEndConcentration,
 }: CombatActionDockProps) {
   const [spellsOpen, setSpellsOpen] = useState(false);
+  const [logOpen, setLogOpen] = useState(false);
   const [hoveredSpell, setHoveredSpell] = useState<{ spell: Spell; anchor: DOMRect } | null>(null);
 
   const livingEnemies = useMemo(
-    () => combat.combatants.filter((c) => c.kind === "enemy" && c.currentHp > 0),
+    () => combat.combatants.filter((c) => c.kind === "enemy" && c.currentHp > 0 && !c.surrendered),
     [combat.combatants]
   );
 
@@ -105,6 +118,43 @@ export function CombatActionDock({
       ? weaponRange.longFt
       : weaponRange.meleeFt;
   const targetInRange = targetDistFt === null ? true : targetDistFt <= maxWeaponFt;
+
+  // Odds of the weapon attack, as the engine will roll it (cover, high ground, advantage)
+  const attackAbility = weapon?.attackAbility ?? getPrimaryAttackAbility(character);
+  const coverEval =
+    hasGridCoords && combat.battlemap
+      ? evaluateLineOfSightAndCover(combat.battlemap, { x: playerUnit.x!, y: playerUnit.y! }, { x: activeTarget.x!, y: activeTarget.y! })
+      : undefined;
+  const coverBonus = Math.max(activeTarget?.cover ? 2 : 0, coverEval?.acBonus ?? 0);
+  const attackBonus =
+    abilityModifier(character.abilities[attackAbility]) + proficiencyBonus(character.level) + (coverEval?.highGroundBonus ?? 0);
+  const rangedShot = weaponRange.isRanged || (weaponRange.isThrown && (targetDistFt ?? 5) > 5);
+  const enemyAdjacent =
+    hasGridCoords &&
+    livingEnemies.some(
+      (e) => typeof e.x === "number" && typeof e.y === "number" && tileDistanceFt({ x: playerUnit.x!, y: playerUnit.y! }, { x: e.x, y: e.y }) <= 5
+    );
+  const attackMode: "normal" | "advantage" | "disadvantage" =
+    playerUnit?.hidden || activeTarget?.conditions.includes("prone") || activeTarget?.conditions.includes("restrained")
+      ? "advantage"
+      : (rangedShot && enemyAdjacent) || (rangedShot && targetDistFt !== null && targetDistFt > weaponRange.normalFt)
+        ? "disadvantage"
+        : "normal";
+  const attackOdds = activeTarget ? Math.round(hitChance(attackBonus, activeTarget.ac + coverBonus, attackMode) * 100) : 0;
+  const coverLabel = coverBonus >= 5 ? "cobertura ¾ (+5)" : coverBonus >= 2 ? "cobertura media (+2)" : "";
+
+  const prefs = reactionPrefs(character);
+  const reactionToggles: Array<{ key: keyof ReactionPrefs; label: string; hint: string }> = [
+    ...(findReactionSpell(character, "shield")
+      ? [{ key: "shield" as const, label: "Escudo", hint: "Lanza Escudo (+5 CA) solo cuando un golpe te acertaría y así fallaría." }]
+      : []),
+    ...(findReactionSpell(character, "counterspell")
+      ? [{ key: "counterspell" as const, label: "Contraconjuro", hint: "Deshace el conjuro de un enemigo a 60 pies o menos (gasta un espacio de nivel 3+)." }]
+      : []),
+    { key: "opportunity", label: "Oportunidad", hint: "Golpea con tu arma cuerpo a cuerpo a quien huya de tu alcance." },
+  ];
+  const effects = character.activeEffects || [];
+  const log = combat.log || combat.recentEvents || [];
   const hasPotion = character.inventory.some((i) => i.type === "consumable");
   const cls = character.className.toLowerCase();
   const isRogue = cls.includes("pícaro") || cls.includes("picaro");
@@ -230,6 +280,92 @@ export function CombatActionDock({
         </div>
       )}
 
+      {/* Concentration, active effects, automatic reactions and the combat log */}
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-amber-400/15 py-1.5 text-[11px]">
+        {character.concentration && (
+          <span
+            title="Si recibes daño haces una salvación de Constitución (CD 10 o la mitad del daño) para mantenerla"
+            className="inline-flex items-center gap-1 rounded-lg border border-sky-300/45 bg-sky-500/15 px-2 py-0.5 font-semibold text-sky-100"
+          >
+            <Brain className="h-3 w-3" />
+            Concentración: {character.concentration.spellName}
+            {onEndConcentration && (
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={onEndConcentration}
+                aria-label={`Dejar de concentrarte en ${character.concentration.spellName}`}
+                className="ml-0.5 rounded p-0.5 text-sky-200/80 hover:bg-sky-400/25 hover:text-white cursor-pointer"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </span>
+        )}
+        {effects.map((e) => (
+          <span
+            key={e.id}
+            title={e.key === "shield" ? "Hasta el inicio de tu próximo turno" : e.key === "mage_armor" ? "CA base 13 + DES sin armadura, hasta tu próximo descanso largo" : undefined}
+            className="inline-flex items-center gap-1 rounded-lg border border-indigo-300/40 bg-indigo-500/15 px-2 py-0.5 font-semibold text-indigo-100"
+          >
+            <Shield className="h-3 w-3" />
+            {e.name}
+            {e.acBonus ? ` +${e.acBonus} CA` : e.acBase ? ` (CA ${character.ac})` : ""}
+          </span>
+        ))}
+        <span className="ml-auto inline-flex flex-wrap items-center gap-1">
+          <span className="font-display text-[10px] font-bold uppercase tracking-[0.14em] text-purple-200/80">Reacciones</span>
+          {reactionToggles.map((r) => {
+            const on = prefs[r.key];
+            return (
+              <button
+                key={r.key}
+                type="button"
+                role="switch"
+                aria-checked={on}
+                disabled={!onSetReactionPref}
+                onClick={() => onSetReactionPref?.({ [r.key]: !on })}
+                title={`${r.hint} ${on ? "Activada: se usa sola." : "Desactivada."}`}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 font-semibold transition cursor-pointer ${
+                  on ? "border-purple-300/50 bg-purple-500/20 text-purple-100" : "border-stone-700/70 bg-black/30 text-stone-500"
+                }`}
+              >
+                <span className={`block h-1.5 w-1.5 rounded-full ${on ? "bg-fuchsia-300 shadow-[0_0_5px_rgba(232,121,249,0.9)]" : "bg-stone-600"}`} />
+                {r.label}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => setLogOpen((v) => !v)}
+            aria-expanded={logOpen}
+            title="Todas las tiradas y sucesos de este combate"
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 font-semibold cursor-pointer ${
+              logOpen ? "border-amber-300/60 bg-amber-500/20 text-amber-100" : "border-amber-400/30 bg-white/[0.04] text-amber-200 hover:bg-amber-500/15"
+            }`}
+          >
+            <ScrollText className="h-3 w-3" /> Registro
+          </button>
+        </span>
+      </div>
+
+      {logOpen && (
+        <div className="mt-1.5 max-h-48 overflow-y-auto rounded-xl border border-amber-400/20 bg-black/40 px-2.5 py-1.5 font-mono text-[11px] leading-relaxed text-stone-300">
+          {log.length === 0 ? (
+            <p className="italic text-stone-500">Aún no ha pasado nada.</p>
+          ) : (
+            [...log].reverse().map((line, i) => (
+              <p
+                key={`${log.length - i}`}
+                className={line.startsWith("—") ? "mt-1 font-bold text-amber-200/90" : i === 0 ? "text-stone-100" : undefined}
+              >
+                {line}
+              </p>
+            ))
+          )}
+        </div>
+      )}
+
       {/* Optional Expandable BG3 Spell Hotbar */}
       {hasSpells && spellsOpen && (
         <div className="mt-2 flex flex-wrap items-center gap-1.5 rounded-xl border border-purple-400/30 bg-purple-950/25 p-2">
@@ -237,7 +373,9 @@ export function CombatActionDock({
             const slot = sp.level > 0 ? character.spellSlots[String(sp.level)] : null;
             const outOfSlots = sp.level > 0 && (!slot || slot.current <= 0);
             const isActive = activeSpell?.id === sp.id;
-            const narrative = inferSpellTacticalMeta(sp).narrativeOnly;
+            const isReaction = REACTION_SPELL_RE.test(sp.name.trim());
+            const isBonus = /adicional|bonus/i.test(sp.castingTime || "");
+            const narrative = !isReaction && !SELF_BUFF_RE.test(sp.name) && inferSpellTacticalMeta(sp).narrativeOnly;
             const showCard = (el: HTMLElement) => setHoveredSpell({ spell: sp, anchor: el.getBoundingClientRect() });
             return (
               <span
@@ -250,7 +388,7 @@ export function CombatActionDock({
               >
               <button
                 type="button"
-                disabled={locked || econ.actionUsed || outOfSlots || narrative}
+                disabled={locked || (isBonus ? econ.bonusActionUsed : econ.actionUsed) || outOfSlots || narrative || isReaction}
                 onClick={() => onSelectSpell(isActive ? null : sp)}
                 aria-label={`${sp.name}, nivel ${sp.level}`}
                 className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-semibold transition cursor-pointer disabled:opacity-30 ${
@@ -262,6 +400,8 @@ export function CombatActionDock({
                 <Sparkles className="h-3 w-3 text-purple-300" />
                 <span>{sp.name}</span>
                 {narrative && <span className="text-[9px] font-normal italic text-purple-200/70">(chat)</span>}
+                {isReaction && <span className="text-[9px] font-normal italic text-purple-200/70">(reacción)</span>}
+                {isBonus && <span className="rounded bg-amber-500/25 px-1 font-mono text-[9px] text-amber-100">BON</span>}
                 <span className="rounded bg-black/45 px-1 font-mono text-[9px] text-amber-200">
                   {sp.level === 0 ? "Truco" : `Nv.${sp.level} (${slot?.current ?? 0})`}
                 </span>
@@ -287,7 +427,7 @@ export function CombatActionDock({
                 ? "Acción ya gastada este turno"
                 : !targetInRange && targetDistFt !== null
                   ? `${activeTarget.name} está a ${targetDistFt} pies (tu ${weaponName} alcanza ${maxWeaponFt} pies). Haz clic en una casilla azul del tablero para acercarte.`
-                  : `Atacar con ${weaponName} contra ${activeTarget.name} (CA ${activeTarget.ac}${targetDistFt !== null ? ` · ${targetDistFt} pies` : ""})`
+                  : `Atacar con ${weaponName} contra ${activeTarget.name} (CA ${activeTarget.ac + coverBonus}${coverLabel ? `, ${coverLabel}` : ""}${targetDistFt !== null ? ` · ${targetDistFt} pies` : ""}): ${attackOdds}% de acertar${attackMode === "advantage" ? " con ventaja" : attackMode === "disadvantage" ? " con desventaja" : ""}`
             }
             className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer ${
               targetInRange
@@ -308,6 +448,18 @@ export function CombatActionDock({
                 {targetDistFt} ft{!targetInRange ? " · Lejos" : ""}
               </span>
             )}
+            {targetInRange && (
+              <span
+                className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                  attackOdds >= 65 ? "bg-emerald-500/25 text-emerald-100" : attackOdds >= 40 ? "bg-amber-500/25 text-amber-100" : "bg-rose-600/30 text-rose-100"
+                }`}
+              >
+                {attackOdds}%{attackMode === "advantage" ? " ▲" : attackMode === "disadvantage" ? " ▼" : ""}
+              </span>
+            )}
+            {targetInRange && coverLabel && (
+              <span className="rounded bg-stone-700/60 px-1 font-mono text-[9px] text-stone-200">🧱 {coverLabel}</span>
+            )}
             <span className="rounded bg-black/40 px-1 font-mono text-[9px] text-rose-200">
               ACC
             </span>
@@ -317,7 +469,7 @@ export function CombatActionDock({
         {hasSpells && (
           <button
             type="button"
-            disabled={locked || econ.actionUsed}
+            disabled={locked || (econ.actionUsed && econ.bonusActionUsed)}
             onClick={() => setSpellsOpen((v) => !v)}
             title="Lanzar conjuros con plantilla táctica en el tablero 2D"
             className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer disabled:opacity-30 ${

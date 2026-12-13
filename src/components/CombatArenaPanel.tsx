@@ -65,7 +65,7 @@ export function CombatArenaPanel({
   onEndCombatManual,
 }: CombatArenaPanelProps) {
   const livingEnemies = useMemo(
-    () => combat.combatants.filter((c) => c.kind === "enemy" && c.currentHp > 0),
+    () => combat.combatants.filter((c) => c.kind === "enemy" && c.currentHp > 0 && !c.surrendered),
     [combat.combatants]
   );
 

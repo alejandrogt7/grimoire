@@ -1,4 +1,5 @@
 import { buildEnemyStatBlock } from "../bestiary";
+import { buildCombatLoot } from "../combatExtras";
 import {
   EMPTY_COMBAT,
   getBattlemapMemory,
@@ -129,7 +130,8 @@ export function applyRefereeStateUpdate(
     saveCharacter(character);
     stateChanges.push(...started.events);
   } else if (update.combatAction === "end") {
-    combatState = EMPTY_COMBAT;
+    const loot = combatState.active ? buildCombatLoot(combatState) : undefined;
+    combatState = loot ? { ...EMPTY_COMBAT, pendingLoot: loot } : EMPTY_COMBAT;
     stateChanges.push("Combate finalizado");
   } else if (combatState.active) {
     // Sync player HP/AC/conditions
@@ -275,7 +277,7 @@ export function applyRefereeStateUpdate(
       playerC.hidden = false;
     }
     const livingEnemies = combatState.combatants.filter(
-      (c) => c.kind === "enemy" && c.currentHp > 0
+      (c) => c.kind === "enemy" && c.currentHp > 0 && !c.surrendered
     );
     if (livingEnemies.length === 0 && combatState.combatants.some((c) => c.kind === "enemy")) {
       // Same victory XP rule as the deterministic combat engine, unless the Referee already awarded XP.
@@ -286,7 +288,8 @@ export function applyRefereeStateUpdate(
         saveCharacter(character);
         stateChanges.push(`🏆 Victoria (+${xpAwarded} PX)`);
       }
-      combatState = EMPTY_COMBAT;
+      const loot = buildCombatLoot(combatState);
+      combatState = loot ? { ...EMPTY_COMBAT, pendingLoot: loot } : EMPTY_COMBAT;
       stateChanges.push("¡Todos los enemigos han sido derrotados!");
     }
   }

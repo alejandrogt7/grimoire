@@ -205,6 +205,9 @@ export function EnemyStatCard({ unit, distanceFt }: { unit: Combatant; distanceF
       {block.inferred && (
         <p className="text-[9.5px] text-stone-500">Criatura desconocida: ficha estimada por lo que se ve de ella.</p>
       )}
+      {unit.surrendered && unit.currentHp > 0 && (
+        <p className="text-[10.5px] font-semibold text-stone-200">🏳 Se ha rendido: ya no lucha.</p>
+      )}
       {unit.currentHp <= 0 && (
         <p className="flex items-center gap-1 text-[10.5px] text-stone-400">
           <Skull className="h-3 w-3" /> Fuera de combate

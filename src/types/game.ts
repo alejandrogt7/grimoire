@@ -114,6 +114,42 @@ export interface Character {
   appearance: string;
   tokenModelUrl?: string;
   tokenImageUrl?: string;
+  /** Spells and features that change the sheet while they last (Mage Armor, Shield). */
+  activeEffects?: ActiveEffect[];
+  /** The concentration spell being held, if any: a second one or a failed CON save ends it. */
+  concentration?: ConcentrationState;
+  /** BG3-style reaction toggles: the engine spends the reaction on its own when the trigger happens. */
+  reactionPrefs?: ReactionPrefs;
+  /** Arcane Recovery spent since the last long rest. */
+  arcaneRecoveryUsed?: boolean;
+}
+
+export interface ActiveEffect {
+  id: string;
+  key: "mage_armor" | "shield" | "custom";
+  name: string;
+  /** Replaces the unarmoured base AC (Mage Armor: 13 + DEX). */
+  acBase?: number;
+  acBonus?: number;
+  /** Combat round at whose start the effect ends (Shield lasts until your next turn). */
+  untilRound?: number;
+}
+
+export interface ConcentrationState {
+  spellId?: string;
+  spellName: string;
+  /** Condition the spell put on its victims (Web: restrained), lifted when concentration ends. */
+  condition?: ConditionKey;
+  affectedIds?: string[];
+}
+
+export interface ReactionPrefs {
+  /** Cast Shield when +5 AC turns a hit into a miss. */
+  shield?: boolean;
+  /** Cast Counterspell against an enemy spell within 60 ft. */
+  counterspell?: boolean;
+  /** Strike an enemy that leaves your reach without disengaging. */
+  opportunity?: boolean;
 }
 
 export interface Companion {
@@ -292,6 +328,8 @@ export interface Combatant {
   anchor?: string;
   /** What the player sees when examining an enemy: type, abilities, equipment, traits. */
   statBlock?: EnemyStatBlock;
+  /** Gave up (broken morale with nowhere to run): out of the fight, still alive. */
+  surrendered?: boolean;
 }
 
 export interface StatBlockEntry {
@@ -331,6 +369,26 @@ export interface CombatState {
   recentEvents?: string[];
   /** A hit that is waiting for the player to throw the damage dice. */
   pendingDamage?: PendingDamage;
+  /** Every event of this fight, for the combat log (recentEvents only keeps the last few). */
+  log?: string[];
+  /** Spoils of the fight just won, waiting for the player to pick what to take. */
+  pendingLoot?: CombatLoot;
+}
+
+export interface LootEntry {
+  id: string;
+  /** Who it came from ("Cultista 2", "El alijo del altar"). */
+  from: string;
+  item: Omit<InventoryItem, "id" | "equipped">;
+  /** Rough value in gold, to help choosing. */
+  valueGp?: number;
+}
+
+export interface CombatLoot {
+  id: string;
+  title: string;
+  gold: number;
+  items: LootEntry[];
 }
 
 export interface PendingDamage {

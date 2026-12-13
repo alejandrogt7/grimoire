@@ -7,8 +7,10 @@ import {
   saveCampaignSnapshot,
   saveCharacter,
   updateCampaign,
+  upsertCompanion,
   upsertNpc,
 } from "@/lib/db";
+import { appendCombatLog, buildCombatLoot, endConcentration, takeLoot } from "@/lib/combatExtras";
 import { buildMapKey } from "@/lib/mapgen";
 import {
   formatMod,
@@ -43,7 +45,9 @@ import {
   BattlemapPropType,
   BattlemapSurfaceType,
   CampaignBundle,
+  Character,
   Combatant,
+  CombatState,
   CombatZone,
   PendingRoll,
   RollResult,
@@ -231,6 +235,20 @@ Formato JSON exacto:
   return { status: "completed", bundle: getCampaignBundle(campaignId)! };
 }
 
+/**
+ * A won (or ended) fight: the board clears, the spoils wait for the player to choose, and
+ * concentration spells (a minute long) end with it.
+ */
+export function closeCombat(combat: CombatState, character: Character): { combatState: CombatState; character: Character } {
+  const loot = buildCombatLoot(combat);
+  const events: string[] = [];
+  const nextChar = character.concentration ? endConcentration(undefined, character, "el combate termina", events) : character;
+  return {
+    combatState: loot ? { ...EMPTY_COMBAT, pendingLoot: loot } : EMPTY_COMBAT,
+    character: nextChar,
+  };
+}
+
 export async function runDeterministicCombatAction(params: {
   campaignId: string;
   action: {
@@ -252,8 +270,15 @@ export async function runDeterministicCombatAction(params: {
       | "set_map_floor"
       | "toggle_prop"
       | "toggle_surface"
-      | "roll_damage";
+      | "roll_damage"
+      | "take_loot"
+      | "set_reaction_pref"
+      | "end_concentration";
     targetId?: string;
+    /** take_loot: the entries to keep; takeGold picks up the coin too. Empty and no gold = leave it all. */
+    lootIds?: string[];
+    takeGold?: boolean;
+    reactionPrefs?: { shield?: boolean; counterspell?: boolean; opportunity?: boolean };
     combatantId?: string;
     spellId?: string;
     weaponId?: string;
@@ -285,6 +310,40 @@ export async function runDeterministicCombatAction(params: {
     return syncCombatantsFromScene(params.campaignId, params.callbacks);
   }
 
+  // Reaction toggles live on the sheet: they can change in or out of a fight
+  if (params.action.type === "set_reaction_pref" && params.action.reactionPrefs) {
+    saveCharacter({
+      ...bundle.character,
+      reactionPrefs: { ...(bundle.character.reactionPrefs || {}), ...params.action.reactionPrefs },
+    });
+    return { status: "completed", bundle: getCampaignBundle(params.campaignId)! };
+  }
+
+  if (params.action.type === "end_concentration") {
+    const combat = structuredClone(bundle.campaign.combatState);
+    const events: string[] = [];
+    const nextChar = endConcentration(combat, bundle.character, "la sueltas a voluntad", events);
+    saveCharacter(nextChar);
+    appendCombatLog(combat, events);
+    updateCampaign(params.campaignId, { combatState: combat });
+    if (events.length) addMessage(params.campaignId, "system", events.join(" · "), { stateChanges: events });
+    return { status: "completed", bundle: getCampaignBundle(params.campaignId)! };
+  }
+
+  // Spoils of the last fight: keep what was picked, the rest stays behind
+  if (params.action.type === "take_loot") {
+    const loot = bundle.campaign.combatState.pendingLoot;
+    if (!loot) throw new Error("No hay botín pendiente.");
+    const { character, taken } = takeLoot(bundle.character, loot, params.action.lootIds || [], Boolean(params.action.takeGold));
+    saveCharacter(character);
+    const nextCombat = structuredClone(bundle.campaign.combatState);
+    delete nextCombat.pendingLoot;
+    updateCampaign(params.campaignId, { combatState: nextCombat });
+    const text = taken.length ? `🎒 Botín recogido: ${taken.join(", ")}.` : "🎒 Dejas el botín donde está.";
+    addMessage(params.campaignId, "system", text, { stateChanges: taken.length ? taken.map((t) => `Objeto obtenido: ${t}`) : [text] });
+    return { status: "completed", bundle: getCampaignBundle(params.campaignId)! };
+  }
+
   if (!bundle.campaign.combatState.active) {
     throw new Error("No hay ningún combate activo.");
   }
@@ -299,7 +358,14 @@ export async function runDeterministicCombatAction(params: {
       bundle.campaign.combatState = settled.combat;
       bundle.character = settled.character;
       saveCharacter(settled.character);
-      updateCampaign(params.campaignId, { combatState: settled.combatEnded ? EMPTY_COMBAT : settled.combat });
+      appendCombatLog(settled.combat, settled.events);
+      if (settled.combatEnded) {
+        const closed = closeCombat(settled.combat, settled.character);
+        saveCharacter(closed.character);
+        updateCampaign(params.campaignId, { combatState: closed.combatState });
+      } else {
+        updateCampaign(params.campaignId, { combatState: settled.combat });
+      }
       if (settled.events.length) {
         addMessage(params.campaignId, "system", settled.events.join(" · "), {
           rollResult: settled.rollResult,
@@ -602,11 +668,15 @@ export async function runDeterministicCombatAction(params: {
     params.callbacks?.onStateChanges?.(res.events);
   }
 
+  appendCombatLog(res.combat, res.events);
+  if (res.combatEnded) {
+    const closed = closeCombat(res.combat, res.character);
+    res.character = closed.character;
+    updateCampaign(params.campaignId, { combatState: closed.combatState, pendingRoll: null });
+  } else {
+    updateCampaign(params.campaignId, { combatState: res.combat, pendingRoll: null });
+  }
   saveCharacter(res.character);
-  updateCampaign(params.campaignId, {
-    combatState: res.combatEnded ? EMPTY_COMBAT : res.combat,
-    pendingRoll: null,
-  });
 
   // Sync enemy HP/death back to NPC codex
   for (const unit of res.combat.combatants) {
@@ -732,10 +802,24 @@ export async function advanceCombatTurnsWithNarration(params: {
     fromEndPlayerTurn: params.fromEndPlayerTurn,
   });
 
+  appendCombatLog(result.combat, result.turnEvents);
+  if (result.combatEnded) {
+    const closed = closeCombat(result.combat, result.character);
+    result.character = closed.character;
+    updateCampaign(params.campaignId, { combatState: closed.combatState });
+  } else {
+    updateCampaign(params.campaignId, { combatState: result.combat });
+  }
   saveCharacter(result.character);
-  updateCampaign(params.campaignId, {
-    combatState: result.combatEnded ? EMPTY_COMBAT : result.combat,
-  });
+
+  // Companions hit by enemies keep their wounds after the fight
+  for (const unit of result.combat.combatants) {
+    if (unit.kind !== "companion") continue;
+    const companion = bundle.companions.find((c) => c.name.toLowerCase() === unit.name.toLowerCase());
+    if (companion && companion.currentHp !== unit.currentHp) {
+      upsertCompanion(params.campaignId, { ...companion, currentHp: Math.max(0, unit.currentHp) });
+    }
+  }
 
   // Sync any enemy deaths caused by companions back to NPCs table
   for (const unit of result.combat.combatants) {
@@ -1235,7 +1319,7 @@ export async function resolveRollAndContinue(params: {
     (!refData.stateUpdate?.enemyUpdates || refData.stateUpdate.enemyUpdates.length === 0)
   ) {
     const livingEnemies = refreshed.campaign.combatState.combatants.filter(
-      (c) => c.kind === "enemy" && c.currentHp > 0
+      (c) => c.kind === "enemy" && c.currentHp > 0 && !c.surrendered
     );
     const searchStr = `${pending.label} ${pending.originalAction}`.toLowerCase();
     const target =

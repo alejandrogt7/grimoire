@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { applyArcaneRecovery } from "@/lib/combatExtras";
 import {
   EMPTY_COMBAT,
   addChapter,
@@ -256,12 +257,23 @@ export async function PATCH(
       { stateChanges: changes }
     );
   } else if (body.action === "rest" && body.restType) {
+    if (bundle.campaign.combatState.active) {
+      return NextResponse.json({ error: "No puedes descansar en mitad de un combate." }, { status: 400 });
+    }
     saveCampaignSnapshot(id, `Antes de descanso ${body.restType}`);
     const patched = applyCharacterPatch(bundle.character, {
       rest: body.restType,
     });
-    saveCharacter(patched.character);
     const extraLog: string[] = [...patched.log];
+    if (body.restType === "short") {
+      // Wizards get spell slots back once per long rest (Arcane Recovery)
+      const recovery = applyArcaneRecovery(patched.character);
+      if (recovery.recovered.length) {
+        patched.character = recovery.character;
+        extraLog.push(`Recuperación Arcana: espacios de ${recovery.recovered.join(", ")}`);
+      }
+    }
+    saveCharacter(patched.character);
     if (body.restType === "long") {
       const tick = simulateWorldTick({
         locations: bundle.locations,

@@ -223,8 +223,19 @@ export function calculateArmorClass(character: Character): number {
     baseAc = 10 + dexMod + conMod;
   }
 
+  // Mage Armor: an active effect, or a feature the sheet marks as active ("Armadura de Mago (activa)")
+  if (!mainArmor) {
+    const effectBase = Math.max(0, ...(character.activeEffects || []).map((e) => e.acBase ?? 0));
+    const featureActive = (character.features || []).some((f) =>
+      /armadura de mago|mage armor/i.test(f.name) && /activa|active/i.test(`${f.name} ${f.description}`)
+    );
+    const mageArmor = Math.max(effectBase, featureActive ? 13 : 0);
+    if (mageArmor) baseAc = Math.max(baseAc, mageArmor + dexMod);
+  }
+
   const bonusAc = equippedArmor.reduce((sum, item) => sum + (item.acBonus ?? 0), 0);
-  return Math.max(10, baseAc + bonusAc);
+  const effectBonus = (character.activeEffects || []).reduce((sum, e) => sum + (e.acBonus ?? 0), 0);
+  return Math.max(10, baseAc + bonusAc + effectBonus);
 }
 
 export function randomDie(sides: number): number {
@@ -594,6 +605,10 @@ export function applyCharacterPatch(
       next.spellSlots[k].current = next.spellSlots[k].max;
     }
     next.conditions = next.conditions.filter((c) => c === "petrified");
+    // Spells that last hours (Mage Armor) wear off overnight; Arcane Recovery is ready again
+    next.activeEffects = [];
+    delete next.concentration;
+    next.arcaneRecoveryUsed = false;
     log.push("Descanso largo: PG, conjuros y estados restaurados");
   }
 

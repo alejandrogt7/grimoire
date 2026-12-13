@@ -72,6 +72,11 @@ export function InitiativeRibbon({ combat }: InitiativeRibbonProps) {
                       {unit.name}
                     </span>
                     {dead && <Skull className="h-3 w-3 text-stone-500" />}
+                    {!dead && unit.surrendered && (
+                      <span title="Se ha rendido: fuera del combate" className="rounded bg-stone-200/20 px-1 text-[9px] font-bold text-stone-100">
+                        🏳 Rendido
+                      </span>
+                    )}
                     {!dead && unit.surprised && (
                       <span
                         title="Sorprendido: pierde su primer turno"

@@ -32,6 +32,9 @@ import {
   tileDistanceFt,
 } from "@/lib/battlemap";
 import { isPlayerTurnActive, normalizeEconomy } from "@/lib/combatEngine";
+import { enemySaveBonus, hitChance, saveSuccessChance } from "@/lib/combatExtras";
+import { abilityModifier, proficiencyBonus } from "@/lib/rules";
+import { getSpellReference } from "@/lib/spellReference";
 import {
   getSpellAffectedTiles,
   inferSpellTacticalMeta,
@@ -890,6 +893,62 @@ export function TacticalBattlemap2D({
     });
   }, [activeSpell, spellMeta, playerUnit, hoveredTile, battlemap.cols, battlemap.rows]);
 
+  // What the spell would do where it is aimed: hit chance, or each victim's chance to fail the save
+  const spellForecast = useMemo(() => {
+    if (!activeSpell || !spellMeta || !playerUnit || !hoveredTile) return null;
+    const from = { x: playerUnit.x ?? 0, y: playerUnit.y ?? 0 };
+    const distFt = tileDistanceFt(from, hoveredTile);
+    const outOfRange = spellMeta.rangeFt > 0 && distFt > spellMeta.rangeFt;
+    const blocked =
+      spellMeta.rangeFt > 0 && !spellMeta.isHealing && (spellMeta.shape === "single" || spellMeta.shape === "sphere")
+        ? Boolean(evaluateLineOfSightAndCover(battlemap, from, hoveredTile).terrainBlocked)
+        : false;
+    const a = character.abilities;
+    const ability = character.spellcastingAbility || (a.int >= a.wis && a.int >= a.cha ? "int" : a.wis >= a.cha ? "wis" : "cha");
+    const mod = abilityModifier(a[ability]);
+    const prof = proficiencyBonus(character.level);
+    const dc = 8 + prof + mod;
+    const ref = getSpellReference(activeSpell);
+    const perUnit = new Map<string, string>();
+    let headline = "";
+    const enemies = normalizedCombat.combatants.filter((c) => c.kind === "enemy" && c.currentHp > 0 && !c.surrendered);
+    if (spellMeta.isHealing) {
+      headline = "";
+    } else if (spellMeta.shape === "single") {
+      const target = enemies.find((e) => e.x === hoveredTile.x && e.y === hoveredTile.y);
+      if (target) {
+        if (spellMeta.autoHit) {
+          headline = `${target.name}: impacto seguro`;
+          perUnit.set(target.id, "100%");
+        } else {
+          const cover = typeof target.x === "number" && typeof target.y === "number"
+            ? evaluateLineOfSightAndCover(battlemap, from, { x: target.x, y: target.y }).acBonus
+            : 0;
+          const pct = Math.round(hitChance(mod + prof, target.ac + cover, target.conditions.includes("restrained") ? "advantage" : "normal") * 100);
+          headline = `${target.name}: ${pct}% de impactar${cover ? ` (cobertura +${cover})` : ""}${target.conditions.includes("restrained") ? " · ventaja" : ""}`;
+          perUnit.set(target.id, `${pct}%`);
+        }
+      }
+    } else {
+      const tiles = new Set(spellAffectedTiles.map((t) => `${t.x},${t.y}`));
+      const saveAb = spellMeta.saveAbility || ref.save || "dex";
+      const victims = enemies.filter((e) => tiles.has(`${e.x},${e.y}`));
+      for (const v of victims) {
+        const fail = Math.round((1 - saveSuccessChance(enemySaveBonus(v, saveAb), dc)) * 100);
+        perUnit.set(v.id, `${fail}%`);
+      }
+      const friends = normalizedCombat.combatants.filter(
+        (c) => c.kind !== "enemy" && c.currentHp > 0 && tiles.has(`${c.x},${c.y}`)
+      );
+      const abbr: Record<string, string> = { str: "FUE", dex: "DES", con: "CON", int: "INT", wis: "SAB", cha: "CAR" };
+      headline = victims.length
+        ? `${victims.length} objetivo${victims.length === 1 ? "" : "s"} · salvación de ${abbr[saveAb]} CD ${dc} · % = probabilidad de que fallen`
+        : "Ningún enemigo dentro del área";
+      if (friends.length) headline += ` · ⚠ también alcanza a ${friends.map((f) => (f.kind === "player" ? "ti" : f.name)).join(", ")}`;
+    }
+    return { outOfRange, blocked, headline, perUnit };
+  }, [activeSpell, spellMeta, playerUnit, hoveredTile, battlemap, character, normalizedCombat.combatants, spellAffectedTiles]);
+
   // Camera state (pan + zoom) stored in ref for smooth 60fps interaction
   const cameraRef = useRef({ zoom: 1, panX: 0, panY: 0, initialized: false });
   const dragStateRef = useRef<{
@@ -1019,6 +1078,7 @@ export function TacticalBattlemap2D({
     activeSpell,
     spellMeta,
     spellAffectedTiles,
+    spellForecast,
     shoveMode,
     weaponRange,
     myTurn,
@@ -1037,6 +1097,7 @@ export function TacticalBattlemap2D({
     activeSpell,
     spellMeta,
     spellAffectedTiles,
+    spellForecast,
     shoveMode,
     weaponRange,
     myTurn,
@@ -1402,6 +1463,7 @@ export function TacticalBattlemap2D({
           : vis.y * TILE_PX + TILE_PX / 2;
 
         const dead = unit.currentHp <= 0;
+        const yielded = Boolean(unit.surrendered) && !dead;
         const isSelected = unit.id === st.selectedTargetId;
         const isActiveTurn = unit.id === activeCombatantId && !dead;
         const tokenR = dead ? 21 : 27;
@@ -1482,15 +1544,33 @@ export function TacticalBattlemap2D({
           ctx.font = dead ? "18px sans-serif" : "bold 15px Georgia, serif";
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          ctx.fillText(dead ? "☠" : getTokenMonogram(unit.name), cx, cy + 1);
+          ctx.fillText(dead ? "☠" : yielded ? "🏳" : getTokenMonogram(unit.name), cx, cy + 1);
         }
 
         // Ornate metallic outer bezel ring
         ctx.beginPath();
         ctx.arc(cx, cy, tokenR, 0, Math.PI * 2);
-        ctx.strokeStyle = dead ? "#57534e" : factionColors.ring;
+        ctx.strokeStyle = dead ? "#57534e" : yielded ? "#e7e5e4" : factionColors.ring;
         ctx.lineWidth = dead ? 2 : 3.5;
         ctx.stroke();
+
+        // Odds of the aimed spell on this creature (hit chance, or chance to fail the save)
+        const odds = !dead && st.spellForecast?.perUnit.get(unit.id);
+        if (odds) {
+          ctx.font = "bold 11px ui-monospace, monospace";
+          const w = ctx.measureText(odds).width + 12;
+          ctx.fillStyle = "rgba(20,14,10,0.92)";
+          ctx.beginPath();
+          ctx.roundRect(cx - w / 2, cy - tokenR - 24, w, 17, 6);
+          ctx.fill();
+          ctx.strokeStyle = "#fb923c";
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+          ctx.fillStyle = "#fed7aa";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(odds, cx, cy - tokenR - 15.5);
+        }
 
         // Height badge (bottom-left)
         if (!dead && unitElev > 0) {
@@ -1973,6 +2053,19 @@ export function TacticalBattlemap2D({
               <Flame className="h-4 w-4 text-orange-400" />
               <span>
                 Apuntando <strong>{activeSpell.name}</strong> ({spellMeta?.shape === "sphere" ? `Esfera ${spellMeta.radiusFt}ft` : spellMeta?.shape === "cone" ? `Cono ${spellMeta.lengthFt}ft` : spellMeta?.shape === "line" ? `Línea ${spellMeta.lengthFt}ft` : `Objetivo ${spellMeta?.rangeFt}ft`}) — Haz clic en el tablero para lanzar
+                {spellForecast && (spellForecast.outOfRange || spellForecast.blocked || spellForecast.headline) && (
+                  <span
+                    className={`mt-0.5 block font-semibold ${
+                      spellForecast.outOfRange || spellForecast.blocked ? "text-rose-300" : "text-orange-200"
+                    }`}
+                  >
+                    {spellForecast.outOfRange
+                      ? `Fuera de alcance (${spellMeta?.rangeFt} pies)`
+                      : spellForecast.blocked
+                        ? "Sin línea de visión: un muro se interpone"
+                        : spellForecast.headline}
+                  </span>
+                )}
               </span>
             </>
           ) : (

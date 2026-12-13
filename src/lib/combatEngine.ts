@@ -23,6 +23,7 @@ import {
   refreshUnitElevation,
   findGridPath,
   findNearestOpenTile,
+  computeReachableTiles,
   generateProceduralBattlemap,
   getWeaponRangeInfo,
   isTileBlocked,
@@ -38,6 +39,7 @@ import {
 import {
   abilityModifier,
   applyCharacterPatch,
+  calculateArmorClass,
   computeAutoAdvantage,
   formatMod,
   getPrimaryAttackAbility,
@@ -49,6 +51,18 @@ import {
   rollFormula,
 } from "./rules";
 import { resolveEnemyStatblockFromNpc } from "./simulation";
+import {
+  casterSpellName,
+  damagePlayer,
+  enemySaveBonus,
+  expireTurnEffects,
+  isEnemyCaster,
+  startConcentration,
+  tryCounterspellReaction,
+  tryPlayerOpportunityAttack,
+  tryShieldReaction,
+} from "./combatExtras";
+import { getSpellReference } from "./spellReference";
 
 export const FRESH_ECONOMY: ActionEconomy = {
   actionUsed: false,
@@ -484,26 +498,39 @@ export function executePlayerGridMove(params: {
   const events: string[] = [];
 
   if (pathRes.provokesAoO && pathRes.aooEnemies.length > 0) {
-    const effectiveAc = nextChar.ac + (player.cover ? 2 : 0);
     for (const enemyRef of pathRes.aooEnemies) {
       const enemy = nextCombat.combatants.find((c) => c.id === enemyRef.id);
       if (!enemy || enemy.reactionUsed) continue;
       enemy.reactionUsed = true;
+      const effectiveAc = nextChar.ac + (player.cover ? 2 : 0);
       const d20 = rollD20(player.dodging ? "disadvantage" : "normal");
       const atkTotal = d20.chosen + (enemy.attackBonus ?? 3);
-      const hit =
+      let hit =
         d20.critical === "nat20" ||
         (d20.critical !== "nat1" && atkTotal >= effectiveAc);
+      if (hit) {
+        const shield = tryShieldReaction({
+          combat: nextCombat,
+          character: nextChar,
+          attackTotal: atkTotal,
+          effectiveAc,
+          natural20: d20.critical === "nat20",
+          events,
+        });
+        nextChar = shield.character;
+        hit = !shield.blocked;
+        if (!hit) continue;
+      }
       if (hit) {
         const dice = enemy.damageDice || "1d6+1";
         let dmg = Math.max(1, rollFormula(dice).total);
         if (d20.critical === "nat20") dmg += Math.max(1, rollFormula(dice).total);
         if (player.raging) dmg = Math.max(1, Math.floor(dmg / 2));
-        const patched = applyCharacterPatch(nextChar, { hpDelta: -dmg });
-        nextChar = patched.character;
-        player.currentHp = nextChar.currentHp;
+        const after: string[] = [];
+        nextChar = damagePlayer(nextCombat, nextChar, dmg, after);
         events.push(
-          `⚡ Ataque de Oportunidad de ${enemy.name} (${atkTotal} vs CA ${effectiveAc}): ¡te golpea por ${dmg} PG!`
+          `⚡ Ataque de Oportunidad de ${enemy.name} (${atkTotal} vs CA ${effectiveAc}): ¡te golpea por ${dmg} PG!`,
+          ...after
         );
       } else {
         events.push(
@@ -548,10 +575,9 @@ export function executePlayerGridMove(params: {
 
   if (steppedOnFire) {
     const burn = rollFormula("1d6").total;
-    const patched = applyCharacterPatch(nextChar, { hpDelta: -burn });
-    nextChar = patched.character;
-    player.currentHp = nextChar.currentHp;
-    events.push(`🔥 Pisas llamas en el suelo: sufres ${burn} PG de daño por fuego (${nextChar.currentHp}/${nextChar.maxHp}).`);
+    const after: string[] = [];
+    nextChar = damagePlayer(nextCombat, nextChar, burn, after);
+    events.push(`🔥 Pisas llamas en el suelo: sufres ${burn} PG de daño por fuego (${nextChar.currentHp}/${nextChar.maxHp}).`, ...after);
   }
 
   if (steppedOnGrease && player.currentHp > 0) {
@@ -709,7 +735,7 @@ export function executePlayerWeaponAttack(params: {
     };
   }
 
-  const livingEnemies = combat.combatants.filter((c) => c.kind === "enemy" && c.currentHp > 0);
+  const livingEnemies = combat.combatants.filter((c) => c.kind === "enemy" && c.currentHp > 0 && !c.surrendered);
   const targetOrig =
     (params.targetId && livingEnemies.find((e) => e.id === params.targetId)) ||
     livingEnemies[0];
@@ -806,12 +832,12 @@ export function executePlayerWeaponAttack(params: {
           tileDistanceFt({ x: player.x!, y: player.y! }, { x: c.x, y: c.y }) <= 5
       )
     : workingCombat.combatants.some(
-        (c) => c.kind === "enemy" && c.currentHp > 0 && c.zone === player.zone && player.zone === "melee"
+        (c) => c.kind === "enemy" && c.currentHp > 0 && !c.surrendered && c.zone === player.zone && player.zone === "melee"
       );
 
   const usingRangedAttack = ranged || (rangeInfo.isThrown && gridDistFt > 5);
   const situationalAdv =
-    player.hidden || params.reckless || target.conditions.includes("prone")
+    player.hidden || params.reckless || target.conditions.includes("prone") || target.conditions.includes("restrained")
       ? "advantage"
       : (usingRangedAttack && meleeHostileAdjacent) || isLongRangeDisadv
         ? "disadvantage"
@@ -963,7 +989,7 @@ export function executePlayerWeaponAttack(params: {
   };
 
   // Check Victory!
-  const remaining = workingCombat.combatants.filter((c) => c.kind === "enemy" && c.currentHp > 0);
+  const remaining = workingCombat.combatants.filter((c) => c.kind === "enemy" && c.currentHp > 0 && !c.surrendered);
   let combatEnded = false;
   let xpAwarded = 0;
   if (remaining.length === 0) {
@@ -1054,7 +1080,7 @@ export function executePlayerDamageRoll(params: {
     reason: `Impacto (${pending.attackTotal} vs CA ${pending.targetAc})`,
   };
 
-  const remaining = workingCombat.combatants.filter((c) => c.kind === "enemy" && c.currentHp > 0);
+  const remaining = workingCombat.combatants.filter((c) => c.kind === "enemy" && c.currentHp > 0 && !c.surrendered);
   let combatEnded = false;
   let xpAwarded = 0;
   if (remaining.length === 0) {
@@ -1219,7 +1245,7 @@ export function advanceInitiativeToPlayerTurn(params: {
 
   // Guard against empty/orphaned enemy rosters so we never loop ghost rounds without foes!
   const initialLivingEnemies = nextCombat.combatants.filter(
-    (c) => c.kind === "enemy" && c.currentHp > 0
+    (c) => c.kind === "enemy" && c.currentHp > 0 && !c.surrendered
   );
   if (initialLivingEnemies.length === 0) {
     const hadAnyEnemy = nextCombat.combatants.some((c) => c.kind === "enemy");
@@ -1253,7 +1279,7 @@ export function advanceInitiativeToPlayerTurn(params: {
     const actor = nextCombat.combatants[nextCombat.turnIndex];
     if (!actor) break;
 
-    if (actor.kind !== "player" && actor.currentHp <= 0) {
+    if (actor.kind !== "player" && (actor.currentHp <= 0 || actor.surrendered)) {
       advancePointer();
       continue;
     }
@@ -1263,6 +1289,8 @@ export function advanceInitiativeToPlayerTurn(params: {
     if (actor.kind === "player") {
       actor.dodging = false;
       actor.disengaged = false;
+      // Shield and other "until your next turn" effects end now
+      nextChar = expireTurnEffects(nextChar);
       actor.currentHp = nextChar.currentHp;
       actor.maxHp = nextChar.maxHp;
       actor.ac = nextChar.ac;
@@ -1308,7 +1336,7 @@ export function advanceInitiativeToPlayerTurn(params: {
 
     if (actor.kind === "companion") {
       const target = nextCombat.combatants
-        .filter((c) => c.kind === "enemy" && c.currentHp > 0)
+        .filter((c) => c.kind === "enemy" && c.currentHp > 0 && !c.surrendered)
         .sort((a, b) => a.currentHp - b.currentHp)[0];
       if (target) {
         const useGrid =
@@ -1377,133 +1405,13 @@ export function advanceInitiativeToPlayerTurn(params: {
         turnEvents.push(
           `⚠️ ${actor.name} se inclina sobre tu cuerpo inconsciente (0 PG), listo para rematarte o capturarte si nadie interviene.`
         );
-      } else if (player && player.currentHp > 0) {
-        actor.morale = computeEnemyMorale(actor);
-        const useGrid =
-          Boolean(nextCombat.battlemap) &&
-          typeof actor.x === "number" &&
-          typeof actor.y === "number" &&
-          typeof player.x === "number" &&
-          typeof player.y === "number";
-
-        if (actor.morale === "broken" && randomDie(10) <= 4) {
-          if (useGrid) {
-            const map = nextCombat.battlemap!;
-            const awayX = actor.x! >= player.x! ? map.cols - 1 : 0;
-            const awayY = actor.y! >= player.y! ? map.rows - 1 : 0;
-            const fleePath = findGridPath({
-              map,
-              combatants: nextCombat.combatants,
-              moverId: actor.id,
-              startX: actor.x!,
-              startY: actor.y!,
-              targetX: awayX,
-              targetY: awayY,
-              maxSteps: 6,
-              allowStopAdjacent: true,
-            });
-            if (fleePath.steps > 0) {
-              const dest = fleePath.path[fleePath.path.length - 1];
-              actor.x = dest.x;
-              actor.y = dest.y;
-            }
-          }
-          actor.zone = "far";
-          turnEvents.push(`🏳️ ${actor.name} (moral quebrada) retrocede buscando huir o rendirse.`);
-          advancePointer();
-          continue;
-        }
-
-        let inAttackReach = false;
-        let coverBonus = 0;
-        let enemyHighGround = 0;
-        let shootsFromRange = false;
-
-        if (useGrid) {
-          let dist = tileDistanceFt({ x: actor.x!, y: actor.y! }, { x: player.x!, y: player.y! });
-          // Archers and crossbowmen hold their position and shoot when they have a clear line
-          if (isRangedCombatant(actor) && dist > 5 && dist <= 80) {
-            const los = evaluateLineOfSightAndCover(
-              nextCombat.battlemap!,
-              { x: actor.x!, y: actor.y! },
-              { x: player.x!, y: player.y! }
-            );
-            shootsFromRange = !los.terrainBlocked;
-          }
-          if (dist > 5 && !shootsFromRange) {
-            const chase = findGridPath({
-              map: nextCombat.battlemap!,
-              combatants: nextCombat.combatants,
-              moverId: actor.id,
-              startX: actor.x!,
-              startY: actor.y!,
-              targetX: player.x!,
-              targetY: player.y!,
-              maxSteps: 6,
-              allowStopAdjacent: true,
-            });
-            if (chase.steps > 0) {
-              const dest = chase.path[chase.path.length - 1];
-              actor.x = dest.x;
-              actor.y = dest.y;
-              actor.zone = syncZoneFromGrid(nextCombat, actor);
-              dist = tileDistanceFt({ x: actor.x, y: actor.y }, { x: player.x!, y: player.y! });
-              turnEvents.push(`👣 ${actor.name} avanza ${chase.feetCost} pies (ahora a ${dist} pies de ti).`);
-            } else if (dist > 5) {
-              turnEvents.push(`🧗 ${actor.name} no encuentra camino para alcanzarte y busca cómo subir o rodear.`);
-            }
-          }
-          refreshUnitElevation(nextCombat.battlemap!, actor);
-          actor.facing = Math.atan2(player.x! - actor.x!, player.y! - actor.y!);
-          inAttackReach = dist <= 5 || shootsFromRange;
-          if (inAttackReach) {
-            const ev = evaluateLineOfSightAndCover(
-              nextCombat.battlemap!,
-              { x: actor.x!, y: actor.y! },
-              { x: player.x!, y: player.y! }
-            );
-            coverBonus = ev.acBonus;
-            enemyHighGround = ev.highGroundBonus ?? 0;
-          }
-        } else {
-          if (actor.zone !== player.zone) {
-            actor.zone = stepZoneToward(actor.zone, player.zone);
-            turnEvents.push(`👣 ${actor.name} avanza a zona ${zoneLabel(actor.zone)}.`);
-          }
-          inAttackReach = actor.zone === player.zone;
-        }
-
-        if (inAttackReach) {
-          const effectiveAc = nextChar.ac + Math.max(player.cover ? 2 : 0, coverBonus);
-          const d20 = rollD20(player.dodging ? "disadvantage" : "normal");
-          const atkTotal = d20.chosen + (actor.attackBonus ?? 3) + enemyHighGround;
-          const hit =
-            d20.critical === "nat20" ||
-            (d20.critical !== "nat1" && atkTotal >= effectiveAc);
-          const verb = shootsFromRange ? "dispara" : "ataca";
-
-          if (hit) {
-            const dice = actor.damageDice || "1d6+1";
-            let dmg = Math.max(1, rollFormula(dice).total);
-            if (d20.critical === "nat20") dmg += Math.max(1, rollFormula(dice).total);
-            if (player.raging) dmg = Math.max(1, Math.floor(dmg / 2));
-            const patched = applyCharacterPatch(nextChar, { hpDelta: -dmg });
-            nextChar = patched.character;
-            player.currentHp = nextChar.currentHp;
-            turnEvents.push(
-              `${shootsFromRange ? "🏹" : "⚔️"} ${actor.name} ${verb}${enemyHighGround ? " desde lo alto" : ""}${player.dodging ? " (Desventaja)" : ""} (${atkTotal} vs CA ${effectiveAc}): ${d20.critical === "nat20" ? "¡CRÍTICO! " : ""}-${dmg} PG${player.raging ? " (mitad por Furia)" : ""} (${nextChar.currentHp}/${nextChar.maxHp}).`
-            );
-          } else {
-            turnEvents.push(
-              `🛡️ ${actor.name} ${verb}${enemyHighGround ? " desde lo alto" : ""}${player.dodging ? " (Desventaja)" : ""} (${atkTotal} vs CA ${effectiveAc}): falla contra tu defensa.`
-            );
-          }
-        }
+      } else if (player) {
+        nextChar = runEnemyTurn({ combat: nextCombat, character: nextChar, actor, events: turnEvents });
       }
       advancePointer();
     }
 
-    const livingEnemies = nextCombat.combatants.filter((c) => c.kind === "enemy" && c.currentHp > 0);
+    const livingEnemies = nextCombat.combatants.filter((c) => c.kind === "enemy" && c.currentHp > 0 && !c.surrendered);
     if (livingEnemies.length === 0) {
       nextCombat.active = false;
       nextCombat.phase = "ended";
@@ -1514,6 +1422,238 @@ export function advanceInitiativeToPlayerTurn(params: {
 
   nextCombat.recentEvents = [...(nextCombat.recentEvents || []), ...turnEvents].slice(-8);
   return { combat: nextCombat, character: nextChar, turnEvents, combatEnded: false };
+}
+
+const onGrid = (u?: Combatant): u is Combatant & { x: number; y: number } =>
+  Boolean(u) && typeof u!.x === "number" && typeof u!.y === "number";
+
+/**
+ * One enemy's turn: morale (flee or surrender), choosing whom to hit (the wounded, the one holding
+ * concentration, the closest), archers and casters keeping their distance, then the attack, with the
+ * player's automatic reactions (Counterspell, Shield, opportunity attacks).
+ */
+function runEnemyTurn(p: {
+  combat: CombatState;
+  character: Character;
+  actor: Combatant;
+  events: string[];
+}): Character {
+  const { combat, actor, events } = p;
+  let character = p.character;
+  const player = getPlayerUnit(combat)!;
+  const map = combat.battlemap;
+  const useGrid = Boolean(map) && onGrid(actor);
+  const caster = isEnemyCaster(actor);
+  const ranged = isRangedCombatant(actor) || caster;
+  const maxRangeFt = caster ? 120 : 80;
+  actor.morale = computeEnemyMorale(actor);
+
+  const distTo = (t: Combatant) =>
+    useGrid && onGrid(t) ? tileDistanceFt({ x: actor.x!, y: actor.y! }, { x: t.x, y: t.y }) : t.zone === actor.zone ? 5 : 30;
+  const playerAdjacent = () => player.currentHp > 0 && distTo(player) <= 5;
+
+  // ── Morale: a broken enemy alone gives up; with friends still fighting it may run ──
+  const alliesStanding = combat.combatants.filter(
+    (c) => c.kind === "enemy" && c.id !== actor.id && c.currentHp > 0 && !c.surrendered
+  ).length;
+  if (actor.morale === "broken" && (alliesStanding === 0 || randomDie(10) <= 4)) {
+    // Nobody left to fight beside it: it throws its weapons down
+    if (alliesStanding === 0) {
+      actor.surrendered = true;
+      events.push(`🏳️ ${actor.name} arroja sus armas y se rinde.`);
+      return character;
+    }
+    const wasAdjacent = playerAdjacent();
+    let moved = false;
+    if (useGrid && onGrid(player)) {
+      const awayX = actor.x! >= player.x ? map!.cols - 1 : 0;
+      const awayY = actor.y! >= player.y ? map!.rows - 1 : 0;
+      const fleePath = findGridPath({
+        map: map!,
+        combatants: combat.combatants,
+        moverId: actor.id,
+        startX: actor.x!,
+        startY: actor.y!,
+        targetX: awayX,
+        targetY: awayY,
+        maxSteps: 6,
+        allowStopAdjacent: true,
+      });
+      if (fleePath.steps > 0) {
+        const dest = fleePath.path[fleePath.path.length - 1];
+        actor.x = dest.x;
+        actor.y = dest.y;
+        moved = true;
+      }
+    }
+    actor.zone = "far";
+    if (wasAdjacent && moved && !playerAdjacent()) {
+      tryPlayerOpportunityAttack({ combat, character, enemy: actor, events });
+      actor.morale = computeEnemyMorale(actor);
+    }
+    if (actor.currentHp <= 0) return character;
+    const atEdge = useGrid && (actor.x === 0 || actor.y === 0 || actor.x === map!.cols - 1 || actor.y === map!.rows - 1);
+    if (useGrid && (!moved || atEdge)) {
+      actor.surrendered = true;
+      events.push(`🏳️ ${actor.name}, acorralado y sin salida, se rinde.`);
+    } else {
+      events.push(`🏃 ${actor.name} (moral quebrada) huye del combate.`);
+    }
+    return character;
+  }
+
+  // ── Whom to attack ──
+  const candidates = combat.combatants.filter(
+    (c) => (c.kind === "player" || c.kind === "companion") && c.currentHp > 0
+  );
+  if (!candidates.length) return character;
+  const score = (t: Combatant) => {
+    const d = distTo(t);
+    let s = (ranged ? 0.25 : 1) * d;
+    if (ranged && d > maxRangeFt) s += 200;
+    s -= (1 - t.currentHp / Math.max(1, t.maxHp)) * 20;
+    s += ((t.kind === "player" ? character.ac : t.ac) - 12) * 3;
+    if (t.kind === "player") s -= character.concentration ? 20 : 6;
+    return s;
+  };
+  const target = [...candidates].sort((a, b) => score(a) - score(b))[0];
+  const targetIsPlayer = target.kind === "player";
+
+  // ── Movement ──
+  let inReach = false;
+  let coverBonus = 0;
+  let highGround = 0;
+  let shoots = false;
+
+  if (useGrid && onGrid(target)) {
+    let dist = distTo(target);
+    // Archers and casters do not trade blows: they step back, even if it means an opportunity attack
+    if (ranged && dist <= 5) {
+      const wasAdjacent = playerAdjacent();
+      const reach = computeReachableTiles({ map: map!, combatants: combat.combatants, moverId: actor.id, maxFeet: 30, disengaged: true });
+      const spot = [...reach.values()]
+        .map((t) => ({ ...t, d: tileDistanceFt(t, { x: target.x, y: target.y }) }))
+        .filter((t) => t.d >= 15 && t.d <= maxRangeFt && !evaluateLineOfSightAndCover(map!, t, { x: target.x, y: target.y }).terrainBlocked)
+        .sort((a, b) => a.feetCost - b.feetCost || b.d - a.d)[0];
+      if (spot) {
+        actor.x = spot.x;
+        actor.y = spot.y;
+        actor.zone = syncZoneFromGrid(combat, actor);
+        dist = distTo(target);
+        events.push(`↩️ ${actor.name} retrocede ${spot.feetCost} pies para tomar distancia.`);
+        if (wasAdjacent && !playerAdjacent()) {
+          tryPlayerOpportunityAttack({ combat, character, enemy: actor, events });
+          if (actor.currentHp <= 0) return character;
+        }
+      }
+    }
+    if (ranged && dist > 5 && dist <= maxRangeFt) {
+      shoots = !evaluateLineOfSightAndCover(map!, { x: actor.x!, y: actor.y! }, { x: target.x, y: target.y }).terrainBlocked;
+    }
+    if (dist > 5 && !shoots) {
+      const chase = findGridPath({
+        map: map!,
+        combatants: combat.combatants,
+        moverId: actor.id,
+        startX: actor.x!,
+        startY: actor.y!,
+        targetX: target.x,
+        targetY: target.y,
+        maxSteps: 6,
+        allowStopAdjacent: true,
+      });
+      if (chase.steps > 0) {
+        const dest = chase.path[chase.path.length - 1];
+        actor.x = dest.x;
+        actor.y = dest.y;
+        actor.zone = syncZoneFromGrid(combat, actor);
+        dist = distTo(target);
+        events.push(
+          `👣 ${actor.name} avanza ${chase.feetCost} pies${targetIsPlayer ? ` (ahora a ${dist} pies de ti)` : ` hacia ${target.name}`}.`
+        );
+        if (ranged && dist > 5 && dist <= maxRangeFt) {
+          shoots = !evaluateLineOfSightAndCover(map!, { x: actor.x!, y: actor.y! }, { x: target.x, y: target.y }).terrainBlocked;
+        }
+      } else if (dist > 5) {
+        events.push(`🧗 ${actor.name} no encuentra camino para alcanzar a ${targetIsPlayer ? "ti" : target.name} y busca cómo subir o rodear.`);
+      }
+    }
+    refreshUnitElevation(map!, actor);
+    actor.facing = Math.atan2(target.x - actor.x!, target.y - actor.y!);
+    inReach = dist <= 5 || shoots;
+    if (inReach) {
+      const ev = evaluateLineOfSightAndCover(map!, { x: actor.x!, y: actor.y! }, { x: target.x, y: target.y });
+      coverBonus = ev.acBonus;
+      highGround = ev.highGroundBonus ?? 0;
+    }
+  } else {
+    if (actor.zone !== target.zone && !(ranged && target.zone !== "melee")) {
+      actor.zone = stepZoneToward(actor.zone, target.zone);
+      events.push(`👣 ${actor.name} avanza a zona ${zoneLabel(actor.zone)}.`);
+    }
+    inReach = actor.zone === target.zone || ranged;
+    shoots = ranged && actor.zone !== target.zone;
+  }
+
+  if (!inReach) return character;
+
+  // ── The attack ──
+  const usesSpell = caster && (shoots || ranged);
+  if (usesSpell) {
+    const cs = tryCounterspellReaction({ combat, character, caster: actor, distanceFt: distTo(player), events });
+    character = cs.character;
+    if (cs.countered) return character;
+  }
+
+  const baseAc = targetIsPlayer ? character.ac : target.ac;
+  const effectiveAc = baseAc + Math.max(target.cover ? 2 : 0, coverBonus);
+  const d20 = rollD20(target.dodging ? "disadvantage" : "normal");
+  const atkTotal = d20.chosen + (actor.attackBonus ?? 3) + highGround;
+  let hit = d20.critical === "nat20" || (d20.critical !== "nat1" && atkTotal >= effectiveAc);
+  const verb = usesSpell ? `lanza ${casterSpellName(actor)}` : shoots ? "dispara" : "ataca";
+  const icon = usesSpell ? "✨" : shoots ? "🏹" : "⚔️";
+  const who = targetIsPlayer ? "" : ` a ${target.name}`;
+  const tags = `${highGround ? " desde lo alto" : ""}${target.dodging ? " (Desventaja)" : ""}`;
+
+  if (hit && targetIsPlayer) {
+    const shield = tryShieldReaction({
+      combat,
+      character,
+      attackTotal: atkTotal,
+      effectiveAc,
+      natural20: d20.critical === "nat20",
+      events,
+    });
+    character = shield.character;
+    if (shield.blocked) {
+      // The blow glances off the shield
+      return character;
+    }
+  }
+
+  if (!hit) {
+    events.push(`🛡️ ${actor.name} ${verb}${who}${tags} (${atkTotal} vs CA ${effectiveAc}): falla.`);
+    return character;
+  }
+
+  const dice = actor.damageDice || "1d6+1";
+  let dmg = Math.max(1, rollFormula(dice).total);
+  if (d20.critical === "nat20") dmg += Math.max(1, rollFormula(dice.replace(/[+-]\d+$/, "")).total);
+  if (targetIsPlayer) {
+    if (player.raging && !usesSpell) dmg = Math.max(1, Math.floor(dmg / 2));
+    const afterEvents: string[] = [];
+    character = damagePlayer(combat, character, dmg, afterEvents);
+    events.push(
+      `${icon} ${actor.name} ${verb}${tags} (${atkTotal} vs CA ${effectiveAc}): ${d20.critical === "nat20" ? "¡CRÍTICO! " : ""}-${dmg} PG${player.raging && !usesSpell ? " (mitad por Furia)" : ""} (${character.currentHp}/${character.maxHp}).`,
+      ...afterEvents
+    );
+  } else {
+    target.currentHp = Math.max(0, target.currentHp - dmg);
+    events.push(
+      `${icon} ${actor.name} ${verb}${who}${tags} (${atkTotal} vs CA ${effectiveAc}): ${d20.critical === "nat20" ? "¡CRÍTICO! " : ""}-${dmg} PG${target.currentHp === 0 ? " — ¡cae al suelo!" : ` (${target.currentHp}/${target.maxHp})`}.`
+    );
+  }
+  return character;
 }
 
 function findNearestOpenTileForUnit(combat: CombatState, x: number, y: number, unitId: string) {
@@ -1542,7 +1682,7 @@ export function executePlayerShove(params: {
   const nextCombat = structuredClone(combat);
   let nextChar = structuredClone(character);
   const player = getPlayerUnit(nextCombat)!;
-  const target = nextCombat.combatants.find((c) => c.id === targetId && c.kind === "enemy" && c.currentHp > 0);
+  const target = nextCombat.combatants.find((c) => c.id === targetId && c.kind === "enemy" && c.currentHp > 0 && !c.surrendered);
   if (!target) {
     return { ok: false, error: "Objetivo inválido para empujar.", combat, character, events: [], combatEnded: false };
   }
@@ -1655,7 +1795,7 @@ export function executePlayerShove(params: {
     reason: "Maniobra táctica de Atletismo (Empujar/Derribar)",
   };
 
-  const remaining = nextCombat.combatants.filter((c) => c.kind === "enemy" && c.currentHp > 0);
+  const remaining = nextCombat.combatants.filter((c) => c.kind === "enemy" && c.currentHp > 0 && !c.surrendered);
   let combatEnded = false;
   let xpAwarded = 0;
   if (remaining.length === 0) {
@@ -1726,6 +1866,30 @@ export function executePlayerCastSpell(params: {
   }
 
   const meta = inferSpellTacticalMeta(spell);
+  const spellRef = getSpellReference(spell);
+  if (/^(escudo arcano|escudo|shield)$/i.test(spell.name.trim()) || /contra(?:conjuro|hechizo)|counterspell/i.test(spell.name)) {
+    return {
+      ok: false,
+      error: `${spell.name} es una Reacción: se lanza sola cuando hace falta (actívala o desactívala en «Reacciones» del panel de combate).`,
+      combat,
+      character,
+      events: [],
+      combatEnded: false,
+    };
+  }
+  if (/armadura de mago|mage armor/i.test(spell.name)) {
+    // Self buff: 13 + DEX while unarmoured, for 8 hours (until the next long rest here)
+    nextChar.activeEffects = [
+      ...(nextChar.activeEffects || []).filter((e) => e.key !== "mage_armor"),
+      { id: crypto.randomUUID(), key: "mage_armor", name: spell.name, acBase: 13 },
+    ];
+    nextChar.ac = calculateArmorClass(nextChar);
+    player.ac = nextChar.ac;
+    nextCombat.actionEconomy = isBonusSpell ? { ...econ, bonusActionUsed: true } : { ...econ, actionUsed: true };
+    const events = [`🛡️ ${spell.name}: una fuerza invisible te envuelve. Tu CA pasa a ${nextChar.ac}.`];
+    nextCombat.recentEvents = [...(nextCombat.recentEvents || []), ...events].slice(-8);
+    return { ok: true, combat: nextCombat, character: nextChar, events, combatEnded: false };
+  }
   if (meta.narrativeOnly) {
     return {
       ok: false,
@@ -1745,6 +1909,20 @@ export function executePlayerCastSpell(params: {
   const px = player.x ?? 0;
   const py = player.y ?? 0;
   const distFt = tileDistanceFt({ x: px, y: py }, { x: targetX, y: targetY });
+  const sight =
+    map && meta.rangeFt > 0 && !meta.isHealing && (meta.shape === "single" || meta.shape === "sphere")
+      ? evaluateLineOfSightAndCover(map, { x: px, y: py }, { x: targetX, y: targetY })
+      : undefined;
+  if (sight?.terrainBlocked) {
+    return {
+      ok: false,
+      error: `No tienes línea de visión hacia ese punto: un muro o un edificio se interpone. Muévete para verlo.`,
+      combat,
+      character,
+      events: [],
+      combatEnded: false,
+    };
+  }
   if (meta.rangeFt > 0 && distFt > meta.rangeFt) {
     return {
       ok: false,
@@ -1798,8 +1976,8 @@ export function executePlayerCastSpell(params: {
     events.push(`✨ ${spell.name}: curas +${healAmt} PG a ${targetUnit.name} (${targetUnit.currentHp}/${targetUnit.maxHp}).`);
   } else if (meta.shape === "single") {
     const target =
-      (targetId && nextCombat.combatants.find((c) => c.id === targetId && c.kind === "enemy" && c.currentHp > 0)) ||
-      nextCombat.combatants.find((c) => c.kind === "enemy" && c.currentHp > 0 && c.x === targetX && c.y === targetY);
+      (targetId && nextCombat.combatants.find((c) => c.id === targetId && c.kind === "enemy" && c.currentHp > 0 && !c.surrendered)) ||
+      nextCombat.combatants.find((c) => c.kind === "enemy" && c.currentHp > 0 && !c.surrendered && c.x === targetX && c.y === targetY);
     if (!target) {
       return {
         ok: false,
@@ -1834,9 +2012,14 @@ export function executePlayerCastSpell(params: {
         reason: "Impacto automático",
       };
     } else {
-    const d20 = rollD20("normal", clientRawRolls);
+    // A restrained target (Web) is easier to hit
+    const d20 = rollD20(target.conditions.includes("restrained") ? "advantage" : "normal", clientRawRolls);
     const total = d20.chosen + spellAttackBonus;
-    const hit = d20.critical === "nat20" || (d20.critical !== "nat1" && total >= target.ac);
+    const coverAc = map && typeof target.x === "number" && typeof target.y === "number"
+      ? evaluateLineOfSightAndCover(map, { x: px, y: py }, { x: target.x, y: target.y }).acBonus
+      : 0;
+    const targetAc = target.ac + Math.max(target.cover ? 2 : 0, coverAc);
+    const hit = d20.critical === "nat20" || (d20.critical !== "nat1" && total >= targetAc);
     let damageRoll: RollResult["damageRoll"] = undefined;
 
     if (hit && !params.serverRollsDamage) {
@@ -1849,14 +2032,14 @@ export function executePlayerCastSpell(params: {
         targetName: target.name,
         dice: (crit ? doubleDice(diceFormula) : diceFormula).replace(/[+-]\d+$/, ""),
         modifier: Number((diceFormula.match(/([+-]\d+)$/) || [])[1]) || 0,
-        damageType: "mágico",
+        damageType: spellRef.damageType || "mágico",
         critical: crit,
         attackTotal: total,
-        targetAc: target.ac,
+        targetAc,
       };
       awaitingDamage = true;
       events.push(
-        `✨ ${spell.name} → ${target.name} (${total} vs CA ${target.ac}): ${crit ? "¡CRÍTICO! " : ""}¡impacta! Tira el daño.`
+        `✨ ${spell.name} → ${target.name} (${total} vs CA ${targetAc}): ${crit ? "¡CRÍTICO! " : ""}¡impacta! Tira el daño.`
       );
     } else if (hit) {
       const expr = d20.critical === "nat20" ? doubleDice(diceFormula) : diceFormula;
@@ -1870,13 +2053,13 @@ export function executePlayerCastSpell(params: {
         damageType: "mágico",
       };
       events.push(
-        `✨ ${spell.name} → ${target.name} (${total} vs CA ${target.ac}): ${d20.critical === "nat20" ? "¡CRÍTICO! " : ""}-${totalDmg} PG (${target.currentHp}/${target.maxHp}).`
+        `✨ ${spell.name} → ${target.name} (${total} vs CA ${targetAc}): ${d20.critical === "nat20" ? "¡CRÍTICO! " : ""}-${totalDmg} PG (${target.currentHp}/${target.maxHp}).`
       );
       if (target.currentHp === 0) {
         events.push(`💀 ¡${target.name} cae derrotado por ${spell.name}!`);
       }
     } else {
-      events.push(`💨 ${spell.name} → ${target.name} (${total} vs CA ${target.ac}): el conjuro falla.`);
+      events.push(`💨 ${spell.name} → ${target.name} (${total} vs CA ${targetAc}): el conjuro falla.`);
     }
 
     rollResult = {
@@ -1887,12 +2070,12 @@ export function executePlayerCastSpell(params: {
       chosenRoll: d20.chosen,
       modifier: spellAttackBonus,
       total,
-      dc: target.ac,
+      dc: targetAc,
       success: hit,
       critical: d20.critical,
-      advantage: "normal",
+      advantage: target.conditions.includes("restrained") ? "advantage" : "normal",
       damageRoll,
-      reason: `Ataque de conjuro (${spell.school})`,
+      reason: coverAc ? `Ataque de conjuro (${spell.school}) · cobertura +${coverAc}` : `Ataque de conjuro (${spell.school})`,
     };
     }
   } else {
@@ -1921,6 +2104,7 @@ export function executePlayerCastSpell(params: {
         tileSet.has(`${c.x},${c.y}`)
     );
 
+    const controlled: string[] = [];
     if (meta.controlCondition) {
       // Control area (Grease, Web): each creature inside saves or suffers the condition, no damage
       const condName = meta.controlCondition === "prone" ? "derribado" : "apresado";
@@ -1938,9 +2122,12 @@ export function executePlayerCastSpell(params: {
       };
       if (victims.length === 0) events.push(`✨ Lanzas ${spell.name} sobre el área (ningún enemigo dentro).`);
       for (const v of victims) {
-        const saveRoll = randomDie(20) + 1;
+        const saveRoll = randomDie(20) + enemySaveBonus(v, meta.saveAbility || spellRef.save || "dex");
         const saved = saveRoll >= spellSaveDc;
-        if (!saved && !v.conditions.includes(meta.controlCondition)) v.conditions.push(meta.controlCondition);
+        if (!saved && !v.conditions.includes(meta.controlCondition)) {
+          v.conditions.push(meta.controlCondition);
+          controlled.push(v.id);
+        }
         events.push(
           `🕸️ ${spell.name} sobre ${v.name}: Salvación ${saveRoll} vs CD ${spellSaveDc} → ${saved ? "se libra" : `¡${condName}!`}`
         );
@@ -1968,7 +2155,7 @@ export function executePlayerCastSpell(params: {
     } else {
       // (damage per victim)
       for (const v of victims) {
-        const saveRoll = randomDie(20) + 1;
+        const saveRoll = randomDie(20) + enemySaveBonus(v, meta.saveAbility || spellRef.save || "dex");
         const saved = saveRoll >= spellSaveDc;
         const dealt = saved ? Math.max(1, Math.floor(fullDmg / 2)) : fullDmg;
         v.currentHp = Math.max(0, v.currentHp - dealt);
@@ -1998,9 +2185,20 @@ export function executePlayerCastSpell(params: {
       }
       map.surfaces = existing;
     }
+    if (spellRef.concentration) {
+      nextChar = startConcentration(
+        nextCombat,
+        nextChar,
+        { spellId: spell.id, spellName: spell.name, condition: meta.controlCondition, affectedIds: controlled },
+        events
+      );
+    }
+  }
+  if (meta.shape !== "sphere" && meta.shape !== "cone" && meta.shape !== "line" && spellRef.concentration) {
+    nextChar = startConcentration(nextCombat, nextChar, { spellId: spell.id, spellName: spell.name }, events);
   }
 
-  const remaining = nextCombat.combatants.filter((c) => c.kind === "enemy" && c.currentHp > 0);
+  const remaining = nextCombat.combatants.filter((c) => c.kind === "enemy" && c.currentHp > 0 && !c.surrendered);
   let combatEnded = false;
   let xpAwarded = 0;
   if (remaining.length === 0) {

@@ -1,0 +1,175 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { advanceInitiativeToPlayerTurn, executePlayerCastSpell } from "../src/lib/combatEngine";
+import {
+  applyArcaneRecovery,
+  buildCombatLoot,
+  concentrationCheck,
+  endConcentration,
+  expireTurnEffects,
+  hitChance,
+  saveSuccessChance,
+  startConcentration,
+  takeLoot,
+  tryCounterspellReaction,
+  tryShieldReaction,
+} from "../src/lib/combatExtras";
+import { buildEnemyStatBlock } from "../src/lib/bestiary";
+import { calculateArmorClass } from "../src/lib/rules";
+import { Character, Combatant, CombatState, Spell } from "../src/types/game";
+
+const spell = (name: string, level: number, extra: Partial<Spell> = {}): Spell => ({
+  id: name, name, level, school: "evocation", description: "", castingTime: "1 acción", range: "60 pies", ...extra,
+});
+
+function elara(): Character {
+  return {
+    id: "p1", campaignId: "c1", name: "Elara Vex", race: "Alto Elfo", className: "Mago", background: "Erudito",
+    alignment: "Neutral Bueno", level: 9, xp: 0, abilities: { str: 8, dex: 16, con: 14, int: 20, wis: 12, cha: 10 },
+    maxHp: 56, currentHp: 56, tempHp: 0, ac: 13, speed: 30, hitDieType: 6, hitDiceMax: 9, hitDiceCurrent: 9,
+    savingThrowProficiencies: ["int", "wis"], skillProficiencies: [], expertise: [], conditions: [], gold: 10,
+    inventory: [{ id: "st", name: "Bastón Arcano", type: "weapon", quantity: 1, equipped: true, description: "", damageDice: "1d6" }],
+    spells: [
+      spell("Escudo Arcano", 1, { castingTime: "1 reacción", range: "Personal" }),
+      spell("Contraconjuro", 3, { castingTime: "1 reacción" }),
+      spell("Telaraña", 2, { description: "Telarañas en un cubo de 20 pies; las criaturas quedan apresadas (salvación de Destreza)." }),
+      spell("Armadura de Mago", 1, { range: "Toque" }),
+    ],
+    spellSlots: { "1": { max: 4, current: 4 }, "2": { max: 3, current: 3 }, "3": { max: 3, current: 3 }, "4": { max: 3, current: 3 }, "5": { max: 1, current: 1 } },
+    features: [], backstory: "", appearance: "",
+  };
+}
+
+const unit = (o: Partial<Combatant>): Combatant => ({
+  id: "u", name: "Unidad", kind: "enemy", initiative: 10, maxHp: 10, currentHp: 10, ac: 12, zone: "near", conditions: [], ...o,
+});
+
+function fight(units: Combatant[], extra: Partial<CombatState> = {}): CombatState {
+  return { active: true, phase: "npc_turn", round: 1, turnIndex: 0, combatants: units, actionEconomy: { actionUsed: false, bonusActionUsed: false, movementUsed: false, reactionUsed: false }, ...extra };
+}
+
+test("Mage Armor: 13 + DEX unarmoured, from the active feature or the cast spell, never over body armour", () => {
+  const c = elara();
+  assert.equal(calculateArmorClass(c), 13);
+  c.features = [{ name: "Armadura de Mago (activa)", description: "Tu CA base es 13 + DES." }];
+  assert.equal(calculateArmorClass(c), 16);
+  c.features = [];
+  c.activeEffects = [{ id: "m", key: "mage_armor", name: "Armadura de Mago", acBase: 13 }];
+  assert.equal(calculateArmorClass(c), 16);
+  c.inventory.push({ id: "a", name: "Cota de mallas", type: "armor", quantity: 1, equipped: true, description: "", acBase: 16, maxDexBonus: 0 });
+  assert.equal(calculateArmorClass(c), 16, "armour replaces Mage Armor, it does not stack");
+});
+
+test("casting Mage Armor in combat raises the AC and spends the slot", () => {
+  const c = elara();
+  const combat = fight([unit({ id: "p1", name: "Elara Vex", kind: "player", ac: 13, zone: "near" }), unit({ id: "e1" })], { phase: "player_turn" });
+  const res = executePlayerCastSpell({ combat, character: c, spellId: "Armadura de Mago", targetX: 0, targetY: 0 });
+  assert.ok(res.ok, res.error);
+  assert.equal(res.character.ac, 16);
+  assert.equal(res.character.spellSlots["1"].current, 3);
+  assert.equal(res.combat.combatants[0].ac, 16);
+});
+
+test("Shield fires only when +5 turns a hit into a miss, and lasts until the next turn", () => {
+  const combat = fight([unit({ id: "p1", kind: "player" })]);
+  const events: string[] = [];
+  const near = tryShieldReaction({ combat, character: elara(), attackTotal: 16, effectiveAc: 13, natural20: false, events });
+  assert.ok(near.blocked);
+  assert.equal(near.character.ac, 18);
+  assert.equal(near.character.spellSlots["1"].current, 3);
+  assert.ok(combat.actionEconomy?.reactionUsed);
+  assert.equal(expireTurnEffects(near.character).ac, 13);
+
+  const fresh = () => fight([unit({ id: "p1", kind: "player" })]);
+  assert.ok(!tryShieldReaction({ combat: fresh(), character: elara(), attackTotal: 18, effectiveAc: 13, natural20: false, events }).blocked, "+5 is not enough");
+  assert.ok(!tryShieldReaction({ combat: fresh(), character: elara(), attackTotal: 14, effectiveAc: 13, natural20: true, events }).blocked, "a natural 20 hits anyway");
+  const off = { ...elara(), reactionPrefs: { shield: false } };
+  assert.ok(!tryShieldReaction({ combat: fresh(), character: off, attackTotal: 14, effectiveAc: 13, natural20: false, events }).blocked);
+});
+
+test("Counterspell needs a 3rd-level slot and a caster within 60 ft", () => {
+  const mage = unit({ id: "m", name: "Mago" });
+  const events: string[] = [];
+  const far = tryCounterspellReaction({ combat: fight([mage]), character: elara(), caster: mage, distanceFt: 90, events });
+  assert.ok(!far.countered);
+  const close = tryCounterspellReaction({ combat: fight([mage]), character: elara(), caster: mage, distanceFt: 40, events });
+  assert.ok(close.countered);
+  assert.equal(close.character.spellSlots["3"].current, 2);
+  const noSlots = elara();
+  for (const k of ["3", "4", "5"]) noSlots.spellSlots[k].current = 0;
+  assert.ok(!tryCounterspellReaction({ combat: fight([mage]), character: noSlots, caster: mage, distanceFt: 40, events }).countered);
+});
+
+test("an enemy mage's spell is undone by Counterspell on its own turn", () => {
+  const mage = unit({ id: "m", name: "Mago del culto", attackBonus: 6, damageDice: "3d10", zone: "far" });
+  mage.statBlock = buildEnemyStatBlock(mage);
+  const combat = fight([mage, unit({ id: "p1", name: "Elara Vex", kind: "player", maxHp: 56, currentHp: 56, ac: 13, zone: "near" })]);
+  const res = advanceInitiativeToPlayerTurn({ combat, character: elara(), fromEndPlayerTurn: false });
+  assert.ok(res.turnEvents.some((e) => e.includes("Contraconjuro")), res.turnEvents.join("\n"));
+  assert.equal(res.character.currentHp, 56);
+  assert.equal(res.character.spellSlots["3"].current, 2);
+});
+
+test("concentration: a new spell replaces the old one and lifts its restraints; going down ends it", () => {
+  const goblin = unit({ id: "g", name: "Goblin", conditions: ["restrained"] });
+  const combat = fight([goblin]);
+  const events: string[] = [];
+  let c = startConcentration(combat, elara(), { spellName: "Telaraña", condition: "restrained", affectedIds: ["g"] }, events);
+  assert.equal(c.concentration?.spellName, "Telaraña");
+  c = startConcentration(combat, c, { spellName: "Sostener persona" }, events);
+  assert.equal(c.concentration?.spellName, "Sostener persona");
+  assert.deepEqual(goblin.conditions, []);
+  const down = concentrationCheck(combat, { ...c, currentHp: 0 }, 12, events);
+  assert.equal(down.concentration, undefined);
+  assert.equal(endConcentration(combat, elara(), "", events).concentration, undefined);
+});
+
+test("a lone enemy with broken morale surrenders, and that wins the fight", () => {
+  const bandit = unit({ id: "b", name: "Bandido", maxHp: 11, currentHp: 2, zone: "near" });
+  const combat = fight([bandit, unit({ id: "p1", name: "Elara Vex", kind: "player", maxHp: 56, currentHp: 56 })]);
+  const res = advanceInitiativeToPlayerTurn({ combat, character: elara(), fromEndPlayerTurn: false });
+  assert.ok(res.combat.combatants[0].surrendered);
+  assert.ok(res.combatEnded);
+});
+
+test("the spoils merge gear by name, skip claws and clothes, and go to the bag you choose", () => {
+  const cultists = [1, 2, 3].map((n) => {
+    const u = unit({ id: `c${n}`, name: `Cultista ${n}`, currentHp: 0 });
+    u.statBlock = buildEnemyStatBlock(u);
+    return u;
+  });
+  const wolf = unit({ id: "w", name: "Lobo", currentHp: 0 });
+  wolf.statBlock = buildEnemyStatBlock(wolf);
+  const loot = buildCombatLoot(fight([...cultists, wolf]))!;
+  const scimitars = loot.items.find((i) => i.item.name === "Cimitarra");
+  assert.equal(scimitars?.item.quantity, 3);
+  assert.equal(scimitars?.item.type, "weapon");
+  assert.equal(scimitars?.item.damageDice, "1d6");
+  assert.ok(!loot.items.some((i) => /t[uú]nica|mordisco/i.test(i.item.name)));
+  assert.ok(loot.gold > 0);
+
+  const { character, taken } = takeLoot(elara(), loot, [scimitars!.id], true);
+  assert.equal(character.inventory.find((i) => i.name === "Cimitarra")?.quantity, 3);
+  assert.equal(character.gold, 10 + loot.gold);
+  assert.equal(taken.length, 2);
+});
+
+test("Arcane Recovery gives back slots worth half the wizard level, once per long rest", () => {
+  const c = elara();
+  c.spellSlots["3"].current = 0;
+  c.spellSlots["2"].current = 1;
+  delete (c.spellSlots as Record<string, unknown>)["5"];
+  const first = applyArcaneRecovery(c);
+  assert.deepEqual(first.recovered, ["nivel 3", "nivel 2"]);
+  assert.equal(first.character.spellSlots["3"].current, 1);
+  assert.equal(first.character.spellSlots["2"].current, 2);
+  assert.equal(applyArcaneRecovery(first.character).recovered.length, 0);
+});
+
+test("odds shown to the player follow 5e: natural 20 and 1, advantage", () => {
+  assert.equal(hitChance(5, 15), 0.55);
+  assert.equal(hitChance(20, 10), 0.95);
+  assert.equal(hitChance(0, 30), 0.05);
+  assert.ok(Math.abs(hitChance(5, 15, "advantage") - 0.7975) < 1e-9);
+  assert.equal(saveSuccessChance(2, 17), 0.3);
+});

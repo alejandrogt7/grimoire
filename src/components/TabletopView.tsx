@@ -43,12 +43,14 @@ import {
   CampaignTone,
   CombatZone,
   ContentRating,
+  ReactionPrefs,
   RollResult,
   SkillKey,
   Spell,
 } from "@/types/game";
 import { CharacterModal } from "./CharacterModal";
 import { CombatActionDock } from "./CombatActionDock";
+import { LootPanel } from "./LootPanel";
 import { CompendiumCategory, CompendiumModal } from "./CompendiumModal";
 import { DieSides } from "./Dice3DCanvas";
 import { DiceRollerOverlay, DiceTrayRequest } from "./DiceRollerOverlay";
@@ -564,7 +566,13 @@ export function TabletopView({
       | "set_map_floor"
       | "toggle_prop"
       | "toggle_surface"
-      | "roll_damage";
+      | "roll_damage"
+      | "take_loot"
+      | "set_reaction_pref"
+      | "end_concentration";
+    lootIds?: string[];
+    takeGold?: boolean;
+    reactionPrefs?: ReactionPrefs;
     targetId?: string;
     combatantId?: string;
     spellId?: string;
@@ -729,6 +737,14 @@ export function TabletopView({
     }
   };
 
+  /** Spells cast on yourself (Mage Armor) need no target on the board. */
+  const castSelfBuff = (spell: Spell): boolean => {
+    if (!/armadura de mago|mage armor/i.test(spell.name)) return false;
+    const me = bundle.campaign.combatState.combatants.find((c) => c.kind === "player");
+    runCombatAction({ type: "cast_spell", spellId: spell.id, x: me?.x ?? 0, y: me?.y ?? 0, targetId: me?.id });
+    return true;
+  };
+
   const runCombatAction = (payload: Parameters<typeof dispatchCombatAction>[0]) => {
     if (busy || rolling) return;
 
@@ -741,7 +757,7 @@ export function TabletopView({
       const target = bundle.campaign.combatState.combatants.find((c) => c.id === payload.targetId);
       const playerUnit = bundle.campaign.combatState.combatants.find((c) => c.kind === "player");
       const adv =
-        playerUnit?.hidden || payload.reckless || target?.conditions.includes("prone")
+        playerUnit?.hidden || payload.reckless || target?.conditions.includes("prone") || target?.conditions.includes("restrained")
           ? "advantage"
           : "normal";
       setDiceTrayResult(null);
@@ -782,7 +798,7 @@ export function TabletopView({
     if (payload.type === "cast_spell" && payload.spellId) {
       const sp = bundle.character.spells.find((s) => s.id === payload.spellId);
       const meta = sp ? inferSpellTacticalMeta(sp) : null;
-      if (meta?.controlCondition) {
+      if (meta?.controlCondition || (sp && /armadura de mago|mage armor/i.test(sp.name))) {
         void dispatchCombatAction(payload);
         return;
       }
@@ -797,7 +813,11 @@ export function TabletopView({
         label: sp ? `Conjuro: ${sp.name}` : "Conjuro",
         sides,
         count,
-        advantage: "normal",
+        advantage:
+          isSingleAttack &&
+          bundle.campaign.combatState.combatants.find((c) => c.id === payload.targetId)?.conditions.includes("restrained")
+            ? "advantage"
+            : "normal",
         onThrowComplete: (rawRolls) => {
           setDiceTrayResolving(true);
           void dispatchCombatAction({ ...payload, clientRawRolls: rawRolls });
@@ -1550,6 +1570,7 @@ export function TabletopView({
                   }}
                   onSelectSpell={(spell) => {
                     setShoveMode(false);
+                    if (spell && castSelfBuff(spell)) return;
                     setActiveSpell(spell);
                   }}
                   onCombatMove={(move) =>
@@ -1557,6 +1578,8 @@ export function TabletopView({
                   }
                   onToggleCover={() => runCombatAction({ type: "toggle_cover" })}
                   onEndTurn={() => runCombatAction({ type: "end_turn" })}
+                  onSetReactionPref={(reactionPrefs) => runCombatAction({ type: "set_reaction_pref", reactionPrefs })}
+                  onEndConcentration={() => runCombatAction({ type: "end_concentration" })}
                 />
               </div>
             )}
@@ -1763,6 +1786,7 @@ export function TabletopView({
                 }}
                 onSelectSpell={(spell) => {
                   setShoveMode(false);
+                  if (spell && castSelfBuff(spell)) return;
                   setActiveSpell(spell);
                   if (spell) setCombatViewMode("board");
                 }}
@@ -1771,6 +1795,8 @@ export function TabletopView({
                 }
                 onToggleCover={() => runCombatAction({ type: "toggle_cover" })}
                 onEndTurn={() => runCombatAction({ type: "end_turn" })}
+                onSetReactionPref={(reactionPrefs) => runCombatAction({ type: "set_reaction_pref", reactionPrefs })}
+                onEndConcentration={() => runCombatAction({ type: "end_concentration" })}
               />
             )}
 
@@ -1780,6 +1806,16 @@ export function TabletopView({
         </main>
         )}
       </div>
+
+      {/* Spoils of the fight just won: shown once the victory narration has finished */}
+      {bundle.campaign.combatState.pendingLoot && !bundle.campaign.combatState.active && !busy && !rolling && (
+        <LootPanel
+          key={bundle.campaign.combatState.pendingLoot.id}
+          loot={bundle.campaign.combatState.pendingLoot}
+          disabled={busy}
+          onTake={(lootIds, takeGold) => runCombatAction({ type: "take_loot", lootIds, takeGold })}
+        />
+      )}
 
       {/* Global Ctrl+K Compendium / Wiki Spotlight Modal */}
       <CompendiumModal

@@ -23,6 +23,7 @@ import {
 } from "@/types/game";
 import { extractMemoryKeywords } from "./memory";
 import { extractMapMemory } from "./mapgen";
+import { calculateArmorClass } from "./rules";
 
 const DATA_DIR = path.join(process.cwd(), "data");
 const DB_PATH = path.join(DATA_DIR, "grimoire.db");
@@ -505,7 +506,7 @@ export function getCampaignBundle(campaignId: string): CampaignBundle | null {
 
   return {
     campaign: rowToCampaign(cRow),
-    character: JSON.parse(chRow.data_json) as Character,
+    character: withDerivedAc(JSON.parse(chRow.data_json) as Character),
     companions: companionRows.map((r) => JSON.parse(r.data_json) as Companion),
     messages: msgRows.map((r) => ({
       id: String(r.id),
@@ -675,6 +676,16 @@ export function updateCampaign(
     now,
     campaignId
   );
+}
+
+/** AC is derived from armour and active effects; sheets saved before an effect existed catch up here. */
+function withDerivedAc(character: Character): Character {
+  try {
+    character.ac = calculateArmorClass(character);
+  } catch {
+    // Malformed legacy sheet: keep the stored AC
+  }
+  return character;
 }
 
 export function saveCharacter(character: Character): void {

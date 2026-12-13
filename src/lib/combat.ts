@@ -505,7 +505,7 @@ export function advanceInitiativeToPlayerTurn(params: {
 
     if (actor.kind === "companion") {
       const target = nextCombat.combatants
-        .filter((c) => c.kind === "enemy" && c.currentHp > 0)
+        .filter((c) => c.kind === "enemy" && c.currentHp > 0 && !c.surrendered)
         .sort((a, b) => a.currentHp - b.currentHp)[0];
       if (target) {
         if (actor.zone !== target.zone) {
@@ -589,7 +589,7 @@ export function advanceInitiativeToPlayerTurn(params: {
 
     // Check if all enemies are dead
     const livingEnemies = nextCombat.combatants.filter(
-      (c) => c.kind === "enemy" && c.currentHp > 0
+      (c) => c.kind === "enemy" && c.currentHp > 0 && !c.surrendered
     );
     if (livingEnemies.length === 0) {
       nextCombat.active = false;

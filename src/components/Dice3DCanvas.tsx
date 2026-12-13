@@ -26,7 +26,11 @@ interface Dice3DCanvasProps {
   onPhysicalRollComplete?: (values: number[]) => void;
   /** Visual result highlights applied after settlement without moving the dice */
   settledHighlights?: Array<{ dimmed?: boolean; crit?: "nat20" | "nat1" | null }>;
+  /** Tailwind height classes for the tray (default: large, responsive). */
+  heightClassName?: string;
 }
+
+type SettledHighlight = { dimmed?: boolean; crit?: "nat20" | "nat1" | null };
 
 const DIE_COLORS: Record<DieSides, { base: number; edge: number; text: string }> = {
   4: { base: 0x3b2416, edge: 0xe6be72, text: "#fef08a" },
@@ -38,72 +42,17 @@ const DIE_COLORS: Record<DieSides, { base: number; edge: number; text: string }>
   100: { base: 0x182338, edge: 0xf4d48c, text: "#fef08a" },
 };
 
-// Shared WebAudio context so rapid clacks never leak AudioContexts
-let sharedAudioCtx: AudioContext | null = null;
-let lastClackTime = 0;
+// Damping while airborne vs. while touching the felt (rolling resistance, so dice rock to a stop
+// instead of spinning forever like tops).
+const AIR_LINEAR_DAMPING = 0.08;
+const AIR_ANGULAR_DAMPING = 0.1;
+const FLOOR_LINEAR_DAMPING = 0.32;
+const FLOOR_ANGULAR_DAMPING = 0.42;
+/** A die whose top face normal is less upright than this is leaning ("cocked") and gets nudged. */
+const COCKED_DOT = 0.92;
 
-function playPhysicsClack(intensity: number, kind: "felt" | "wood" | "die" | "shake") {
-  try {
-    const nowMs = performance.now();
-    if (nowMs - lastClackTime < 28) return;
-    lastClackTime = nowMs;
-
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    if (!sharedAudioCtx || sharedAudioCtx.state === "closed") {
-      sharedAudioCtx = new AudioCtx();
-    }
-    if (sharedAudioCtx.state === "suspended") {
-      sharedAudioCtx.resume().catch(() => {});
-    }
-
-    const ctx = sharedAudioCtx;
-    const t = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    const filter = ctx.createBiquadFilter();
-
-    const vol = Math.min(0.22, Math.max(0.015, intensity * 0.018));
-
-    if (kind === "wood") {
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(190 + Math.random() * 85, t);
-      osc.frequency.exponentialRampToValueAtTime(68, t + 0.055);
-      filter.type = "lowpass";
-      filter.frequency.setValueAtTime(900, t);
-    } else if (kind === "die") {
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(760 + Math.random() * 240, t);
-      osc.frequency.exponentialRampToValueAtTime(280, t + 0.032);
-      filter.type = "bandpass";
-      filter.frequency.setValueAtTime(1400, t);
-    } else if (kind === "shake") {
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(520 + Math.random() * 200, t);
-      osc.frequency.exponentialRampToValueAtTime(180, t + 0.025);
-      filter.type = "bandpass";
-      filter.frequency.setValueAtTime(1100, t);
-    } else {
-      // felt thud
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(150 + Math.random() * 55, t);
-      osc.frequency.exponentialRampToValueAtTime(52, t + 0.048);
-      filter.type = "lowpass";
-      filter.frequency.setValueAtTime(520, t);
-    }
-
-    gain.gain.setValueAtTime(vol, t);
-    gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.06);
-
-    osc.connect(filter).connect(gain).connect(ctx.destination);
-    osc.start(t);
-    osc.stop(t + 0.065);
-  } catch {
-    // ignore audio autoplay restrictions
-  }
-}
+const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
 
 function createPentagonalTrapezohedron(radius: number): THREE.BufferGeometry {
   const h = radius * 1.04;
@@ -249,29 +198,34 @@ function extractPolyhedronData(geometry: THREE.BufferGeometry): {
 }
 
 function createNumberTexture(label: string, color: string): THREE.CanvasTexture {
+  // 256px so numbers stay crisp in the larger tray and during the close-up reveal.
+  const S = 256;
   const canvas = document.createElement("canvas");
-  canvas.width = 128;
-  canvas.height = 128;
+  canvas.width = S;
+  canvas.height = S;
   const ctx = canvas.getContext("2d")!;
-  ctx.clearRect(0, 0, 128, 128);
+  ctx.clearRect(0, 0, S, S);
 
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.font = `bold ${label.length >= 3 ? 44 : label.length === 2 ? 56 : 68}px Georgia, serif`;
+  ctx.font = `bold ${label.length >= 3 ? 88 : label.length === 2 ? 112 : 136}px Georgia, serif`;
 
-  // Deep engraved shadow
-  ctx.fillStyle = "rgba(0,0,0,0.85)";
-  ctx.fillText(label, 66, 68);
+  // Engraved look: dark inner shadow + soft light edge
+  ctx.fillStyle = "rgba(0,0,0,0.8)";
+  ctx.fillText(label, S / 2 + 3, S / 2 + 5);
+  ctx.fillStyle = "rgba(255,255,255,0.16)";
+  ctx.fillText(label, S / 2 - 1, S / 2);
 
   ctx.fillStyle = color;
-  ctx.fillText(label, 64, 65);
+  ctx.fillText(label, S / 2, S / 2 + 2);
 
   if (label === "6" || label === "9") {
-    ctx.fillRect(46, 98, 36, 4);
+    ctx.fillRect(S * 0.36, S * 0.77, S * 0.28, 7);
   }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
   tex.needsUpdate = true;
   return tex;
 }
@@ -453,6 +407,18 @@ function buildPhysicsDie(spec: DiePoolItem): BuiltDie {
   };
 }
 
+/** How flat the die rests: 1 = a face is perfectly up (or down, for the d4), lower = leaning. */
+function restingUprightness(built: BuiltDie, quat: THREE.Quaternion): number {
+  const n = new THREE.Vector3();
+  let best = -Infinity;
+  for (const f of built.faceValues) {
+    n.copy(f.normal).applyQuaternion(quat);
+    const v = built.sides === 4 ? -n.y : n.y;
+    if (v > best) best = v;
+  }
+  return best;
+}
+
 function readRolledFaceValue(built: BuiltDie, quat: THREE.Quaternion): number {
   const worldNormal = new THREE.Vector3();
   let bestVal = 1;
@@ -488,6 +454,7 @@ export function Dice3DCanvas({
   onPhaseChange,
   onPhysicalRollComplete,
   settledHighlights,
+  heightClassName = "h-[clamp(18rem,52vh,30rem)]",
 }: Dice3DCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [phase, setPhase] = useState<DicePhase>("ready");
@@ -501,12 +468,15 @@ export function Dice3DCanvas({
   const phaseRef = useRef<DicePhase>("ready");
   const triggerThrowFnRef = useRef<(() => void) | null>(null);
   const builtDiceRef = useRef<BuiltDie[]>([]);
+  // Verdict highlights + the moment they arrived, read by the render loop for the reveal animation
+  const highlightsRef = useRef<{ list: SettledHighlight[]; at: number } | null>(null);
 
   const poolKey = pool.map((p) => p.sides).join(",");
 
   // Apply post-settlement visual highlights (crit glow / dimmed die) without resetting physics
   useEffect(() => {
     if (!settledHighlights || builtDiceRef.current.length === 0) return;
+    highlightsRef.current = { list: settledHighlights, at: performance.now() };
     builtDiceRef.current.forEach((b, i) => {
       const h = settledHighlights[i];
       if (!h) return;
@@ -551,8 +521,17 @@ export function Dice3DCanvas({
     const scene = new THREE.Scene();
 
     const camera = new THREE.PerspectiveCamera(38, width / height, 0.1, 100);
-    camera.position.set(0, 10.6, 5.2);
-    camera.lookAt(0, 0.1, 0.2);
+    // Overview framing of the whole tray; pulled back on narrow/tall boxes so the walls stay in view.
+    const overviewLook = new THREE.Vector3(0, 0.1, 0.2);
+    const overviewPos = new THREE.Vector3();
+    const frameOverview = (aspect: number) => {
+      const fit = Math.max(1, 1.45 / Math.max(0.5, aspect));
+      overviewPos.set(0, 10.6 * fit, 5.2 * fit);
+    };
+    frameOverview(width / height);
+    camera.position.copy(overviewPos);
+    camera.lookAt(overviewLook);
+    const camLook = overviewLook.clone();
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setSize(width, height);
@@ -590,6 +569,13 @@ export function Dice3DCanvas({
     warmFill.position.set(3.5, 4, 4);
     scene.add(warmFill);
 
+    // Reveal spotlight: fades in over the dice once they settle.
+    const revealLight = new THREE.SpotLight(0xffe7b8, 0, 14, Math.PI / 7, 0.55, 1.2);
+    revealLight.position.set(0, 7, 1.5);
+    scene.add(revealLight);
+    scene.add(revealLight.target);
+    const ambient = scene.children.find((c) => c instanceof THREE.AmbientLight) as THREE.AmbientLight;
+
     // ─── DICE TRAY GEOMETRY (Felt + Walnut/Brass Walls) ────────────────────────
     const TRAY_HALF_W = 4.3;
     const TRAY_HALF_D = 3.1;
@@ -616,9 +602,9 @@ export function Dice3DCanvas({
       metalness: 0.15,
     });
     const brassMat = new THREE.MeshStandardMaterial({
-      color: 0xd4a353,
-      roughness: 0.28,
-      metalness: 0.78,
+      color: 0x9c7436, // aged brass: catches light without dominating the tray
+      roughness: 0.38,
+      metalness: 0.82,
     });
 
     const addVisualWall = (x: number, z: number, w: number, d: number) => {
@@ -670,9 +656,12 @@ export function Dice3DCanvas({
 
     // ─── CANNON-ES RIGID BODY PHYSICS WORLD ───────────────────────────────────
     const world = new CANNON.World();
-    world.gravity.set(0, -34, 0);
+    // Heavier gravity + softer bounces: short arcs, 2-3 hops, then a roll and a rock to rest,
+    // instead of the floaty wall-to-wall ping-pong of a low-gravity world.
+    world.gravity.set(0, -62, 0);
     world.broadphase = new CANNON.NaiveBroadphase();
     world.allowSleep = false;
+    (world.solver as CANNON.GSSolver).iterations = 14;
 
     const floorMat = new CANNON.Material("felt");
     const wallMat = new CANNON.Material("wood");
@@ -680,20 +669,20 @@ export function Dice3DCanvas({
 
     world.addContactMaterial(
       new CANNON.ContactMaterial(dieMat, floorMat, {
-        friction: 0.42,
-        restitution: 0.36,
+        friction: 0.6, // felt grips: dice roll instead of sliding on ice
+        restitution: 0.26,
       })
     );
     world.addContactMaterial(
       new CANNON.ContactMaterial(dieMat, wallMat, {
-        friction: 0.25,
-        restitution: 0.56,
+        friction: 0.2,
+        restitution: 0.42,
       })
     );
     world.addContactMaterial(
       new CANNON.ContactMaterial(dieMat, dieMat, {
-        friction: 0.3,
-        restitution: 0.48,
+        friction: 0.25,
+        restitution: 0.38,
       })
     );
 
@@ -750,8 +739,8 @@ export function Dice3DCanvas({
         mass: 1.4,
         material: dieMat,
         shape: built.cannonShape,
-        linearDamping: 0.14,
-        angularDamping: 0.16,
+        linearDamping: AIR_LINEAR_DAMPING,
+        angularDamping: AIR_ANGULAR_DAMPING,
       });
 
       // Start completely static on the felt, tilted cleanly to show a crisp face
@@ -763,19 +752,6 @@ export function Dice3DCanvas({
       );
       body.type = CANNON.Body.KINEMATIC; // Static until thrown!
       body.updateMassProperties();
-
-      body.addEventListener("collide", (e: { body: CANNON.Body; contact: CANNON.ContactEquation }) => {
-        if (phaseRef.current !== "thrown") return;
-        const impact = Math.abs(e.contact.getImpactVelocityAlongNormal());
-        if (impact < 1.1) return;
-        if (e.body === floorBody) {
-          playPhysicsClack(impact, "felt");
-        } else if (e.body.mass > 0) {
-          playPhysicsClack(impact, "die");
-        } else {
-          playPhysicsClack(impact, "wood");
-        }
-      });
 
       world.addBody(body);
       scene.add(built.group);
@@ -800,7 +776,6 @@ export function Dice3DCanvas({
     const pointerNDC = new THREE.Vector2();
     const grabPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -2.55);
     const grabTarget = new THREE.Vector3(0, 2.55, 0);
-    const prevGrabTarget = new THREE.Vector3(0, 2.55, 0);
 
     interface PointerSample {
       x: number;
@@ -810,6 +785,12 @@ export function Dice3DCanvas({
     const pointerHistory: PointerSample[] = [];
     let thrownAtMs = 0;
     let calmDuration = 0;
+    let nudgesLeft = 3;
+    let settledAtMs = 0;
+    const revealFromPos = new THREE.Vector3();
+    const revealFromLook = new THREE.Vector3();
+    const revealToPos = new THREE.Vector3();
+    const revealToLook = new THREE.Vector3();
 
     const projectPointerToTray = (clientX: number, clientY: number): THREE.Vector3 => {
       const rect = renderer.domElement.getBoundingClientRect();
@@ -835,50 +816,52 @@ export function Dice3DCanvas({
       dirX /= norm;
       dirZ /= norm;
 
-      speed = THREE.MathUtils.clamp(speed < 3.2 ? 9.5 + Math.random() * 4.5 : speed, 6.5, 22);
-
-      playPhysicsClack(6, "shake");
+      speed = THREE.MathUtils.clamp(speed < 3.2 ? 12 + Math.random() * 4 : speed, 9, 20);
 
       diceList.forEach((d, idx) => {
         d.body.type = CANNON.Body.DYNAMIC;
         d.body.mass = 1.4;
         d.body.updateMassProperties();
 
-        // Slight individual spread so multiple dice collide & scatter organically
-        const spreadX = (Math.random() - 0.5) * 2.8;
-        const spreadZ = (Math.random() - 0.5) * 2.8;
-        const liftY = 1.8 + Math.random() * 2.4 + idx * 0.25;
+        // Each die leaves the hand slightly differently (angle ±10°, speed ±12%)
+        const jitterAngle = (Math.random() - 0.5) * 0.35;
+        const cos = Math.cos(jitterAngle);
+        const sin = Math.sin(jitterAngle);
+        const jx = dirX * cos - dirZ * sin;
+        const jz = dirX * sin + dirZ * cos;
+        const dieSpeed = speed * (0.88 + Math.random() * 0.24);
+        const liftY = 2.5 + Math.random() * 2 + idx * 0.2;
 
-        d.body.velocity.set(
-          dirX * speed + spreadX,
-          liftY,
-          dirZ * speed + spreadZ
-        );
+        d.body.velocity.set(jx * dieSpeed, liftY, jz * dieSpeed);
 
-        // Realistic tumbling spin aligned with throw direction + chaotic tumble
+        // Real dice tumble forward along the throw (axis perpendicular to motion), with a little
+        // wobble — not the random-axis top spin that reads as fake.
+        const roll = dieSpeed * (0.75 + Math.random() * 0.3);
         d.body.angularVelocity.set(
-          dirZ * speed * 1.15 + (Math.random() - 0.5) * 14,
-          (Math.random() - 0.5) * 16,
-          -dirX * speed * 1.15 + (Math.random() - 0.5) * 14
+          jz * roll + (Math.random() - 0.5) * 5,
+          (Math.random() - 0.5) * 6,
+          -jx * roll + (Math.random() - 0.5) * 5
         );
+        d.body.linearDamping = AIR_LINEAR_DAMPING;
+        d.body.angularDamping = AIR_ANGULAR_DAMPING;
       });
 
       aimLine.visible = false;
       thrownAtMs = performance.now();
       calmDuration = 0;
+      nudgesLeft = 3;
       updatePhase("thrown");
     };
 
     triggerThrowFnRef.current = () => {
-      // Natural hand-toss from slightly off-center
+      // Quick toss from a random side of the tray towards the middle, like a hand at the table edge
+      const side = Math.random() > 0.5 ? 1 : -1;
+      const startX = -side * (TRAY_HALF_W - 1.3);
+      const startZ = (Math.random() - 0.3) * 1.6;
       diceList.forEach((d, idx) => {
-        d.body.position.set(
-          -1.8 + idx * 0.9,
-          2.6 + idx * 0.3,
-          1.2 - idx * 0.4
-        );
+        d.body.position.set(startX + idx * 0.25 * side, 2.4 + idx * 0.35, startZ - idx * 0.6);
       });
-      launchDice(11 + Math.random() * 4, -5 + (Math.random() - 0.5) * 6);
+      launchDice(side * (12 + Math.random() * 4), (Math.random() - 0.5) * 7);
     };
 
     const onPointerDown = (e: PointerEvent) => {
@@ -887,21 +870,14 @@ export function Dice3DCanvas({
       renderer.domElement.setPointerCapture(e.pointerId);
       const pt = projectPointerToTray(e.clientX, e.clientY);
       grabTarget.copy(pt);
-      prevGrabTarget.copy(pt);
       pointerHistory.length = 0;
       pointerHistory.push({ x: pt.x, z: pt.z, t: performance.now() });
-      playPhysicsClack(4, "shake");
       updatePhase("grabbed");
     };
 
     const onPointerMove = (e: PointerEvent) => {
       if (phaseRef.current !== "grabbed") return;
       const pt = projectPointerToTray(e.clientX, e.clientY);
-      const moveDist = pt.distanceTo(prevGrabTarget);
-      if (moveDist > 0.55) {
-        playPhysicsClack(Math.min(6, moveDist * 3.5), "shake");
-        prevGrabTarget.copy(pt);
-      }
       grabTarget.copy(pt);
       const now = performance.now();
       pointerHistory.push({ x: pt.x, z: pt.z, t: now });
@@ -937,6 +913,113 @@ export function Dice3DCanvas({
     dom.addEventListener("pointermove", onPointerMove);
     dom.addEventListener("pointerup", onPointerUp);
     dom.addEventListener("pointercancel", onPointerUp);
+
+    // ─── SETTLE + REVEAL HELPERS ─────────────────────────────────────────────
+    const emissiveReady: boolean[] = diceList.map(() => false);
+    let particlesSpawned = false;
+
+    const settleDice = (now: number) => {
+      const results: number[] = [];
+      const centroid = new THREE.Vector3();
+      for (const d of diceList) {
+        d.body.velocity.setZero();
+        d.body.angularVelocity.setZero();
+        d.body.type = CANNON.Body.KINEMATIC;
+        d.built.group.position.set(d.body.position.x, d.body.position.y, d.body.position.z);
+        d.built.group.quaternion.set(d.body.quaternion.x, d.body.quaternion.y, d.body.quaternion.z, d.body.quaternion.w);
+        tmpQuat.copy(d.built.group.quaternion);
+        results.push(readRolledFaceValue(d.built, tmpQuat));
+        centroid.add(d.built.group.position);
+      }
+      centroid.divideScalar(diceList.length);
+      const spread = Math.max(0, ...diceList.map((d) => d.built.group.position.distanceTo(centroid)));
+      const dist = 1 + spread * 0.28;
+
+      revealFromPos.copy(camera.position);
+      revealFromLook.copy(camLook);
+      revealToLook.set(centroid.x, 0.4, centroid.z);
+      // Close enough to read the faces, but biased towards the tray centre so a die in a corner
+      // never ends up framed against a wall.
+      revealToPos.set(centroid.x * 0.55, 7.2 * dist, centroid.z * 0.55 + 4.1 * dist);
+      settledAtMs = now;
+      updatePhase("settled");
+      onCompleteRef.current?.(results);
+    };
+
+    interface Particle {
+      v: THREE.Vector3;
+      life: number;
+    }
+    const PARTICLE_COUNT = 90;
+    const particleGeo = new THREE.BufferGeometry();
+    const particlePositions = new Float32Array(PARTICLE_COUNT * 3);
+    particleGeo.setAttribute("position", new THREE.BufferAttribute(particlePositions, 3));
+    const particleMat = new THREE.PointsMaterial({
+      size: 0.13,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      color: 0xfde68a,
+    });
+    const particlePoints = new THREE.Points(particleGeo, particleMat);
+    particlePoints.visible = false;
+    scene.add(particlePoints);
+    const particles: Particle[] = [];
+    let particleGravity = -2;
+
+    const spawnBurst = (origin: THREE.Vector3, kind: "nat20" | "nat1") => {
+      particles.length = 0;
+      particleMat.color.setHex(kind === "nat20" ? 0xfde68a : 0xfb7185);
+      particleGravity = kind === "nat20" ? -1.2 : -7; // gold sparks float, red embers drop
+      for (let i = 0; i < PARTICLE_COUNT; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const up = kind === "nat20" ? 2.5 + Math.random() * 3.5 : 1 + Math.random() * 2;
+        const out = 1.2 + Math.random() * 2.4;
+        particles.push({ v: new THREE.Vector3(Math.cos(a) * out, up, Math.sin(a) * out), life: 1 });
+        particlePositions[i * 3] = origin.x;
+        particlePositions[i * 3 + 1] = origin.y + 0.3;
+        particlePositions[i * 3 + 2] = origin.z;
+      }
+      particleGeo.attributes.position.needsUpdate = true;
+      particlePoints.visible = true;
+      particleMat.opacity = 1;
+    };
+
+    const updateParticles = (dt: number) => {
+      if (!particlePoints.visible) return;
+      let alive = 0;
+      particles.forEach((pt, i) => {
+        pt.life -= dt / 1.6;
+        if (pt.life <= 0) return;
+        alive++;
+        pt.v.y += particleGravity * dt;
+        pt.v.multiplyScalar(1 - dt * 1.4);
+        particlePositions[i * 3] += pt.v.x * dt;
+        particlePositions[i * 3 + 1] = Math.max(0.05, particlePositions[i * 3 + 1] + pt.v.y * dt);
+        particlePositions[i * 3 + 2] += pt.v.z * dt;
+      });
+      particleGeo.attributes.position.needsUpdate = true;
+      particleMat.opacity = Math.max(0, Math.max(...particles.map((p) => p.life)));
+      if (!alive) particlePoints.visible = false;
+    };
+
+    // Keep the canvas sharp and correctly framed when the overlay resizes
+    const resizeObserver = new ResizeObserver(() => {
+      const w = container.clientWidth;
+      const h = container.clientHeight;
+      if (!w || !h) return;
+      renderer.setSize(w, h);
+      camera.aspect = w / h;
+      frameOverview(w / h);
+      if (phaseRef.current !== "settled") {
+        camera.position.copy(overviewPos);
+        camLook.copy(overviewLook);
+        camera.lookAt(camLook);
+      }
+      camera.updateProjectionMatrix();
+    });
+    resizeObserver.observe(container);
 
     // ─── MAIN ANIMATION & PHYSICS LOOP ────────────────────────────────────────
     let rafId = 0;
@@ -1040,53 +1123,112 @@ export function Dice3DCanvas({
         aimLine.visible = false;
 
         // Fixed-timestep sub-stepping for rock-solid convex polyhedron collisions
-        world.step(1 / 120, dt, 6);
+        world.step(1 / 120, dt, 8);
 
         let allCalm = true;
         for (const d of diceList) {
-          d.built.group.position.set(
-            d.body.position.x,
-            d.body.position.y,
-            d.body.position.z
-          );
-          d.built.group.quaternion.set(
-            d.body.quaternion.x,
-            d.body.quaternion.y,
-            d.body.quaternion.z,
-            d.body.quaternion.w
-          );
+          // Interpolated pose: smooth motion at any refresh rate (no stutter between physics steps)
+          const ip = d.body.interpolatedPosition;
+          const iq = d.body.interpolatedQuaternion;
+          d.built.group.position.set(ip.x, ip.y, ip.z);
+          d.built.group.quaternion.set(iq.x, iq.y, iq.z, iq.w);
+
+          // Rolling resistance only while touching the felt
+          const onFelt = d.body.position.y < d.built.restHeight + 0.3;
+          d.body.linearDamping = onFelt ? FLOOR_LINEAR_DAMPING : AIR_LINEAR_DAMPING;
+          d.body.angularDamping = onFelt ? FLOOR_ANGULAR_DAMPING : AIR_ANGULAR_DAMPING;
 
           const linSpeed = d.body.velocity.length();
           const angSpeed = d.body.angularVelocity.length();
-          if (linSpeed > 0.08 || angSpeed > 0.14 || d.body.position.y > 1.45) {
+          if (linSpeed > 0.12 || angSpeed > 0.2 || d.body.position.y > d.built.restHeight + 0.6) {
             allCalm = false;
           }
         }
 
         const elapsedThrow = (now - thrownAtMs) / 1000;
-        if (allCalm && elapsedThrow > 0.45) {
+
+        // A die rattling in a corner loses energy progressively instead of being frozen mid-air.
+        if (elapsedThrow > 4) {
+          const drain = Math.min(0.95, (elapsedThrow - 4) * 0.4);
+          for (const d of diceList) {
+            d.body.linearDamping = Math.max(d.body.linearDamping, drain);
+            d.body.angularDamping = Math.max(d.body.angularDamping, drain);
+          }
+        }
+
+        if (allCalm && elapsedThrow > 0.5) {
           calmDuration += dt;
         } else {
           calmDuration = 0;
         }
 
-        if (calmDuration >= 0.28 || elapsedThrow >= 4.2) {
-          // Freeze bodies cleanly & read the REAL physical top faces!
-          const results: number[] = [];
-          for (const d of diceList) {
-            d.body.velocity.setZero();
-            d.body.angularVelocity.setZero();
-            tmpQuat.set(
-              d.body.quaternion.x,
-              d.body.quaternion.y,
-              d.body.quaternion.z,
-              d.body.quaternion.w
-            );
-            results.push(readRolledFaceValue(d.built, tmpQuat));
+        if (calmDuration >= 0.22) {
+          // A die leaning on a wall or another die has no clear top face: tip it over like a
+          // player tapping the table, instead of reading an ambiguous value.
+          const cocked = diceList.filter((d) => {
+            tmpQuat.set(d.body.quaternion.x, d.body.quaternion.y, d.body.quaternion.z, d.body.quaternion.w);
+            return restingUprightness(d.built, tmpQuat) < COCKED_DOT;
+          });
+          if (cocked.length && nudgesLeft > 0) {
+            nudgesLeft -= 1;
+            calmDuration = 0;
+            for (const d of cocked) {
+              // Tap it away from walls/corners towards the middle of the felt
+              d.body.velocity.set(-d.body.position.x * 0.7, 3.6, -d.body.position.z * 0.7);
+              d.body.angularVelocity.set((Math.random() - 0.5) * 7, (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 7);
+            }
+          } else {
+            settleDice(now);
           }
-          updatePhase("settled");
-          onCompleteRef.current?.(results);
+        } else if (elapsedThrow >= 9) {
+          settleDice(now); // safety net only; the energy drain normally settles them long before
         }
+      } else if (curPhase === "settled") {
+        // ── Reveal: camera glides to the dice, a warm spotlight fades in, the result die pulses ──
+        const t = Math.min(1, (now - settledAtMs) / 950);
+        const e = easeInOutCubic(t);
+        camera.position.lerpVectors(revealFromPos, revealToPos, e);
+        camLook.lerpVectors(revealFromLook, revealToLook, e);
+        camera.lookAt(camLook);
+        revealLight.intensity = 38 * easeOutCubic(t);
+        revealLight.position.set(revealToLook.x, 6.5, revealToLook.z + 1.2);
+        revealLight.target.position.copy(revealToLook);
+        if (ambient) ambient.intensity = 0.85 - 0.3 * e;
+
+        const hl = highlightsRef.current;
+        const age = hl ? (now - hl.at) / 1000 : 0;
+        diceList.forEach((d, i) => {
+          const h = hl?.list[i];
+          const mat = d.built.bodyMat;
+          if (h?.dimmed) {
+            mat.emissiveIntensity = 0;
+            d.built.group.scale.setScalar(1);
+            return;
+          }
+          if (!h?.crit && !emissiveReady[i]) {
+            mat.emissive.setHex(DIE_COLORS[d.built.sides]?.edge ?? 0xe6be72);
+            emissiveReady[i] = true;
+          }
+          if (!hl) {
+            // Waiting for the verdict: a calm breathing glow
+            mat.emissiveIntensity = 0.06 + 0.06 * Math.sin(now * 0.004) * e;
+            return;
+          }
+          const strength = h?.crit ? 0.95 : 0.32;
+          const fade = Math.max(0.35, 1 - age / 3.5);
+          mat.emissiveIntensity = strength * fade * (0.6 + 0.4 * Math.sin(age * 4.4));
+          // Small "pop" when the verdict lands (rises and settles back within ~0.45s)
+          const pop = age < 0.45 ? Math.sin((age / 0.45) * Math.PI) * (h?.crit ? 0.16 : 0.09) : 0;
+          d.built.group.scale.setScalar(1 + pop);
+        });
+
+        if (hl && !particlesSpawned) {
+          particlesSpawned = true;
+          hl.list.forEach((h, i) => {
+            if (h?.crit && diceList[i]) spawnBurst(diceList[i].built.group.position, h.crit);
+          });
+        }
+        updateParticles(dt);
       }
 
       renderer.render(scene, camera);
@@ -1096,6 +1238,7 @@ export function Dice3DCanvas({
 
     return () => {
       window.cancelAnimationFrame(rafId);
+      resizeObserver.disconnect();
       dom.removeEventListener("pointerdown", onPointerDown);
       dom.removeEventListener("pointermove", onPointerMove);
       dom.removeEventListener("pointerup", onPointerUp);
@@ -1111,7 +1254,7 @@ export function Dice3DCanvas({
     <div className="relative">
       <div
         ref={containerRef}
-        className={`h-72 w-full select-none overflow-hidden rounded-2xl bg-[#090d0c] transition ${
+        className={`${heightClassName} w-full select-none overflow-hidden rounded-2xl bg-[#090d0c] transition ${
           phase === "ready"
             ? "cursor-grab"
             : phase === "grabbed"
@@ -1121,15 +1264,15 @@ export function Dice3DCanvas({
       />
       {phase === "ready" && (
         <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
-          <span className="rounded-full border border-amber-400/50 bg-black/75 px-3.5 py-1 text-[11px] font-semibold tracking-wide text-amber-200 shadow-lg backdrop-blur-md">
-            ✋ Mantén pulsado, agita y suelta para lanzar
+          <span className="rounded-full border border-amber-400/30 bg-black/60 px-3.5 py-1 text-[11px] font-medium tracking-wide text-amber-100/80 shadow-lg backdrop-blur-md">
+            Arrastra los dados y suéltalos para lanzar
           </span>
         </div>
       )}
       {phase === "grabbed" && (
         <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
-          <span className="rounded-full border border-amber-300/70 bg-amber-500/25 px-3.5 py-1 text-[11px] font-bold tracking-wide text-amber-100 shadow-lg backdrop-blur-md">
-            ⚡ ¡Suelta con impulso para lanzar!
+          <span className="rounded-full border border-amber-300/40 bg-black/60 px-3.5 py-1 text-[11px] font-medium tracking-wide text-amber-100/90 shadow-lg backdrop-blur-md">
+            Suelta con un gesto para lanzar
           </span>
         </div>
       )}

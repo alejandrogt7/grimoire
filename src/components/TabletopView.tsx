@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   Backpack,
@@ -54,7 +54,7 @@ import { DiceRollerOverlay, DiceTrayRequest } from "./DiceRollerOverlay";
 import { InitiativeRibbon } from "./InitiativeRibbon";
 import { LevelUpModal } from "./LevelUpModal";
 import { PendingRollCard } from "./PendingRollCard";
-import { LoreIndex, RichChronicleText } from "./RichChronicleText";
+import { LoreHighlightTextarea, LoreIndex, RichChronicleText } from "./RichChronicleText";
 import { BoardVfxEvent, TacticalBattlemap2D } from "./TacticalBattlemap2D";
 
 interface TabletopViewProps {
@@ -251,13 +251,17 @@ export function TabletopView({
     setStreamingStateChanges([]);
   };
 
-  const loreIndex: LoreIndex = {
-    npcs: bundle.npcs.filter((n) => n.statblock?.discovered !== false),
-    locations: bundle.locations.filter((l) => l.discovered !== false),
-    items: bundle.character.inventory,
-    spells: bundle.character.spells,
-    quests: bundle.quests.filter((q) => q.status !== "unoffered" && q.status !== "declined"),
-  };
+  // Memoized: every keystroke re-renders this view, and each chronicle message builds its matcher from it.
+  const loreIndex: LoreIndex = useMemo(
+    () => ({
+      npcs: bundle.npcs.filter((n) => n.statblock?.discovered !== false),
+      locations: bundle.locations.filter((l) => l.discovered !== false),
+      items: bundle.character.inventory,
+      spells: bundle.character.spells,
+      quests: bundle.quests.filter((q) => q.status !== "unoffered" && q.status !== "declined"),
+    }),
+    [bundle.npcs, bundle.locations, bundle.character.inventory, bundle.character.spells, bundle.quests]
+  );
 
   const openCompendium = (cat: CompendiumCategory = "all") => {
     setCompendiumCategory(cat);
@@ -1261,9 +1265,9 @@ export function TabletopView({
                         <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold text-[#e6be72]">
                           <User className="h-3 w-3" /> {bundle.character.name}
                         </div>
-                        <p className="whitespace-pre-wrap leading-relaxed">
-                          {msg.content}
-                        </p>
+                        <div className="whitespace-pre-wrap leading-relaxed">
+                          <RichChronicleText text={msg.content} lore={loreIndex} />
+                        </div>
                       </div>
                     </div>
                   );
@@ -1338,9 +1342,9 @@ export function TabletopView({
                     <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold text-[#e6be72]">
                       <User className="h-3 w-3" /> {bundle.character.name}
                     </div>
-                    <p className="whitespace-pre-wrap leading-relaxed">
-                      {optimisticUserMsg}
-                    </p>
+                    <div className="whitespace-pre-wrap leading-relaxed">
+                      <RichChronicleText text={optimisticUserMsg} lore={loreIndex} />
+                    </div>
                   </div>
                 </div>
               )}
@@ -1571,8 +1575,11 @@ export function TabletopView({
                 >
                   <Dices className="h-5 w-5" />
                 </button>
-                <textarea
+                <LoreHighlightTextarea
                   rows={2}
+                  lore={loreIndex}
+                  wrapperClassName="flex-1 min-w-0"
+                  boxClassName="rounded-2xl px-4 py-2.5 text-sm leading-relaxed"
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
                   onKeyDown={(e) => {
@@ -1591,7 +1598,7 @@ export function TabletopView({
                           : "Habla gratis en combate o describe una maniobra creativa (usa tu Acción)..."
                         : "¿Qué haces? (Enter para actuar · /ooc, /roll, /nota · Ctrl+K Compendio)"
                   }
-                  className="flex-1 resize-none rounded-2xl border border-amber-500/25 bg-black/50 px-4 py-2.5 text-sm text-amber-50 placeholder:text-stone-500 focus:border-[#e6be72] focus:outline-none disabled:opacity-50"
+                  className="resize-none border border-amber-500/25 bg-black/50 placeholder:text-stone-500 focus:border-[#e6be72] focus:outline-none disabled:opacity-50"
                 />
                 <button
                   type="submit"

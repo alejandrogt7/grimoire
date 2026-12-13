@@ -167,3 +167,68 @@ body {
 .animate-fade-in {
   animation: fadeIn 0.2s ease-out both;
 }
+
+/* Lore hover cards (portal, fixed): short directional reveal */
+@keyframes loreCardTop {
+  from { opacity: 0; transform: translateY(4px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes loreCardBottom {
+  from { opacity: 0; transform: translateY(-4px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.lore-card-top { animation: loreCardTop 0.14s ease-out both; transform-origin: bottom center; }
+.lore-card-bottom { animation: loreCardBottom 0.14s ease-out both; transform-origin: top center; }
+
+/* ─── Dice roll reveal ─────────────────────────────────────────────────────── */
+@keyframes rollPanelIn {
+  from { opacity: 0; transform: translateY(14px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.roll-panel-in { animation: rollPanelIn 0.32s cubic-bezier(0.2, 0.9, 0.3, 1) both; }
+
+/* Number lands with weight: quick overshoot, then settles (no bouncy cartoon loop) */
+@keyframes rollNumberPop {
+  0% { opacity: 0; transform: scale(0.55) translateY(8px); filter: blur(6px); }
+  55% { opacity: 1; transform: scale(1.08) translateY(0); filter: blur(0); }
+  100% { opacity: 1; transform: scale(1) translateY(0); filter: blur(0); }
+}
+.roll-number-pop { animation: rollNumberPop 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.2) both; }
+
+/* Verdict stamps onto the table */
+@keyframes rollVerdictStamp {
+  0% { opacity: 0; transform: scale(1.5) rotate(-4deg); letter-spacing: 0.4em; }
+  60% { opacity: 1; transform: scale(0.96) rotate(0deg); }
+  100% { opacity: 1; transform: scale(1); }
+}
+.roll-verdict-stamp { animation: rollVerdictStamp 0.42s cubic-bezier(0.2, 0.9, 0.3, 1) both; }
+
+/* Natural 20: molten-gold sheen sweeping across the number */
+@keyframes rollGoldSheen {
+  from { background-position: 200% 50%; }
+  to { background-position: -100% 50%; }
+}
+.roll-number-crit {
+  background: linear-gradient(100deg, #b7791f 0%, #fde68a 35%, #fffbeb 50%, #fde68a 65%, #b7791f 100%);
+  background-size: 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: rollNumberPop 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.2) both, rollGoldSheen 2.2s ease-in-out 0.3s infinite;
+  filter: drop-shadow(0 0 18px rgba(251, 191, 36, 0.45));
+}
+
+/* Natural 1: a single short shudder */
+@keyframes rollShake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-6px) rotate(-2deg); }
+  40% { transform: translateX(5px) rotate(1.5deg); }
+  60% { transform: translateX(-3px); }
+  80% { transform: translateX(2px); }
+}
+.roll-shake { animation: rollShake 0.45s ease-in-out both; }
+
+@media (prefers-reduced-motion: reduce) {
+  .roll-panel-in, .roll-number-pop, .roll-verdict-stamp, .roll-number-crit, .roll-shake,
+  .lore-card-top, .lore-card-bottom { animation: none !important; }
+}

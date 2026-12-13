@@ -10,6 +10,7 @@ import {
   upsertQuest,
 } from "@/lib/db";
 import { callLLM, extractJsonObject, LLMMessage } from "@/lib/ai/providers";
+import { genderRule } from "@/lib/gender";
 import {
   WORLD_SCALE_PROFILES,
   WorldScale,
@@ -350,7 +351,7 @@ export async function forgeDeepWorldForCampaign(
     });
   };
 
-  const heroBrief = `HÉROE: ${character.name} (${character.race} ${character.className}, Nv.${character.level}, ${character.alignment})
+  const heroBrief = `HÉROE: ${character.name} (${character.race} ${character.className}, Nv.${character.level}, ${character.alignment})${genderRule(character.gender) ? ` ${genderRule(character.gender)}` : ""}
 Trasfondo: ${character.background} — ${character.backstory || "Sin historia adicional"}
 Apariencia: ${character.appearance || "No especificada"}
 Campaña: "${campaign.title}" | Ambientación: ${campaign.setting} | Tono: ${campaign.tone} | Escala: ${profile.label} (${profile.badge})
@@ -935,7 +936,7 @@ export async function forgeNextChronicle(
         ? "Nivel Regional (guerras entre facciones, cultos poderosos, ciudades en crisis)"
         : "Nivel Local-Regional (nuevas intrigas, gremios rivales, fronteras peligrosas)";
 
-  const legacyContext = `HÉROE CONTINUANDO SU SAGA: ${character.name} (${character.race} ${character.className}, Nivel ${character.level}, ${character.alignment})
+  const legacyContext = `HÉROE CONTINUANDO SU SAGA: ${character.name} (${character.race} ${character.className}, Nivel ${character.level}, ${character.alignment})${genderRule(character.gender) ? ` ${genderRule(character.gender)}` : ""}
 Compañeros actuales: ${allyNames || "Ninguno"}
 Ubicación actual: ${campaign.currentLocation}
 Misiones pasadas: ${quests.map((q) => `${q.title} [${q.status}]`).join(" | ")}

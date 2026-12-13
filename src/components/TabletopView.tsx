@@ -1740,6 +1740,7 @@ export function TabletopView({
         onDismissCompanion={(companionId) =>
           patchCampaign({ action: "dismiss_companion", companionId })
         }
+        onSetGender={(gender) => patchCampaign({ action: "set_gender", gender })}
         onInsertAction={(text) => setInput(text)}
       />
 

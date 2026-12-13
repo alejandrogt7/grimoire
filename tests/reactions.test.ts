@@ -237,3 +237,11 @@ test("spells scale: cantrips with level, leveled spells with the slot spent", as
   assert.equal(multiattackCount(thug), 2);
   assert.equal(multiattackCount(goblin), 1);
 });
+
+test("the DM is told how to refer to the hero, and old saves get nothing", async () => {
+  const { genderRule } = await import("../src/lib/gender");
+  assert.match(genderRule("female"), /femenino/);
+  assert.match(genderRule("male"), /masculino/);
+  assert.match(genderRule("neutral"), /no marcar/);
+  assert.equal(genderRule(undefined), "");
+});

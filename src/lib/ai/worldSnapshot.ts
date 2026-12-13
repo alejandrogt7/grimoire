@@ -4,6 +4,7 @@ import { DIRECTOR_PREFIX } from "./directives";
 import { abilityModifier, formatMod, getPassivePerception, proficiencyBonus } from "@/lib/rules";
 import { buildInformationFogNpcSection, getSettlementModifiers } from "@/lib/simulation";
 import { ABILITY_LABELS } from "@/lib/srd5e";
+import { genderRule } from "@/lib/gender";
 import { CampaignBundle } from "@/types/game";
 import { describeBattlemapForAI } from "@/lib/battlemap";
 
@@ -217,7 +218,7 @@ Notas secretas del DM (Biblia + Notas recientes): ${formattedDmNotes}${canonLedg
 
 === PERSONAJE JUGADOR ===
 ${character.name} — ${character.race} ${character.className} Nv.${character.level} (${character.alignment}, ${character.background})
-${character.backstory ? `Trasfondo y matices del personaje: ${character.backstory}\n` : ""}PG: ${character.currentHp}/${character.maxHp} (Temp: ${character.tempHp}) | CA: ${character.ac} | Competencia: +${prof} | Percepción Pasiva: ${getPassivePerception(character)} | Oro: ${character.gold} po
+${genderRule(character.gender) ? `${genderRule(character.gender)}\n` : ""}${character.backstory ? `Trasfondo y matices del personaje: ${character.backstory}\n` : ""}PG: ${character.currentHp}/${character.maxHp} (Temp: ${character.tempHp}) | CA: ${character.ac} | Competencia: +${prof} | Percepción Pasiva: ${getPassivePerception(character)} | Oro: ${character.gold} po
 Atributos: ${statsLine}
 Estados activos: ${character.conditions.length ? character.conditions.join(", ") : "Ninguno"}
 Equipado: ${equipped || "Nada"}

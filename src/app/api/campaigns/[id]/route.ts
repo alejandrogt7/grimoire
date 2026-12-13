@@ -30,6 +30,7 @@ import {
   ActionEconomy,
   CampaignLethality,
   CampaignTone,
+  CharacterGender,
   CombatZone,
   ContentRating,
   InventoryItem,
@@ -78,7 +79,9 @@ export async function PATCH(
       | "create_chapter_summary"
       | "buy_item"
       | "sell_item"
-      | "level_up";
+      | "level_up"
+      | "set_gender";
+    gender?: CharacterGender;
     itemId?: string;
     itemName?: string;
     priceGold?: number;
@@ -100,7 +103,9 @@ export async function PATCH(
     pip?: keyof ActionEconomy;
   };
 
-  if (body.action === "toggle_equip" && body.itemId) {
+  if (body.action === "set_gender" && body.gender && ["female", "male", "neutral"].includes(body.gender)) {
+    saveCharacter({ ...bundle.character, gender: body.gender });
+  } else if (body.action === "toggle_equip" && body.itemId) {
     const nextChar = structuredClone(bundle.character);
     const item = nextChar.inventory.find((i) => i.id === body.itemId);
     if (item) {

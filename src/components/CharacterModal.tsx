@@ -26,7 +26,8 @@ import {
   xpForNextLevel,
 } from "@/lib/rules";
 import { ABILITY_LABELS, CONDITIONS, SKILLS } from "@/lib/srd5e";
-import { AbilityKey, Character, Companion, SkillKey } from "@/types/game";
+import { AbilityKey, Character, CharacterGender, Companion, SkillKey } from "@/types/game";
+import { GENDER_OPTIONS } from "@/lib/gender";
 
 interface CharacterModalProps {
   open: boolean;
@@ -44,6 +45,7 @@ interface CharacterModalProps {
   onUseConsumable: (itemId: string) => void;
   onRest: (type: "short" | "long") => void;
   onDismissCompanion: (companionId: string) => void;
+  onSetGender?: (gender: CharacterGender) => void;
   onInsertAction: (text: string) => void;
 }
 
@@ -60,6 +62,7 @@ export function CharacterModal({
   onUseConsumable,
   onRest,
   onDismissCompanion,
+  onSetGender,
   onInsertAction,
 }: CharacterModalProps) {
   useEffect(() => {
@@ -105,6 +108,28 @@ export function CharacterModal({
               {character.race} · {character.className} · {character.alignment} ·{" "}
               {character.background}
             </p>
+            {onSetGender && (
+              <div className="mt-2 flex items-center gap-1" role="radiogroup" aria-label="Cómo te trata el Master">
+                {GENDER_OPTIONS.map((g) => (
+                  <button
+                    key={g.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={character.gender === g.id}
+                    disabled={busy}
+                    onClick={() => onSetGender(g.id)}
+                    title="Cómo te trata el Master al narrar"
+                    className={`rounded-[3px] border px-2 py-0.5 text-[11.5px] transition cursor-pointer disabled:opacity-50 ${
+                      character.gender === g.id
+                        ? "border-[var(--gold-dim)] bg-[rgba(200,163,107,.12)] text-[var(--gold-2)]"
+                        : "border-[var(--line)] text-stone-500 hover:text-stone-200"
+                    }`}
+                  >
+                    {g.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">

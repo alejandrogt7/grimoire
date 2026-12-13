@@ -14,12 +14,14 @@ import { abilityModifier, calculateArmorClass } from "@/lib/rules";
 import { BACKGROUNDS, CLASSES, RACES, SETTING_PRESETS } from "@/lib/srd5e";
 import {
   AbilityKey,
+  CharacterGender,
   CampaignLethality,
   CampaignTone,
   Character,
   ContentRating,
   SkillKey,
 } from "@/types/game";
+import { genderRule } from "@/lib/gender";
 
 export async function GET() {
   try {
@@ -53,6 +55,7 @@ export async function POST(req: NextRequest) {
         classId: string;
         backgroundId: string;
         alignment: string;
+        gender?: CharacterGender;
         abilities: Record<AbilityKey, number>;
         backstory: string;
         appearance: string;
@@ -88,6 +91,7 @@ export async function POST(req: NextRequest) {
       className: cls.name,
       background: bg.name,
       alignment: body.character.alignment || "Caótico Neutral",
+      gender: ["female", "male", "neutral"].includes(body.character.gender ?? "") ? body.character.gender : undefined,
       level: 1,
       xp: 0,
       abilities: finalAbilities,
@@ -139,8 +143,8 @@ export async function POST(req: NextRequest) {
 
     const isForgottenRealms = body.settingPresetId === "forgotten_realms";
     const initialDmNotes = isForgottenRealms
-      ? `${buildForgottenRealmsCanonBible()}\n\nPersonaje: ${character.name} (${character.alignment}). Trasfondo: ${character.backstory || bg.description}`
-      : `Inicio de campaña. Personaje: ${character.name} (${character.alignment}). Trasfondo: ${character.backstory || bg.description}`;
+      ? `${buildForgottenRealmsCanonBible()}\n\nPersonaje: ${character.name} (${character.alignment}). ${genderRule(character.gender)} Trasfondo: ${character.backstory || bg.description}`
+      : `Inicio de campaña. Personaje: ${character.name} (${character.alignment}). ${genderRule(character.gender)} Trasfondo: ${character.backstory || bg.description}`;
 
     let bundle = createCampaignWithCharacter({
       campaign: {

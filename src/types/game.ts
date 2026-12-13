@@ -82,10 +82,14 @@ export interface CharacterFeature {
   description: string;
 }
 
+export type CharacterGender = "female" | "male" | "neutral";
+
 export interface Character {
   id: string;
   campaignId: string;
   name: string;
+  /** How the DM refers to the hero (Spanish agreement: cansada / cansado). Missing in old saves. */
+  gender?: CharacterGender;
   race: string;
   className: string;
   background: string;

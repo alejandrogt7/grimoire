@@ -24,9 +24,11 @@ import {
   SETTING_PRESETS,
 } from "@/lib/srd5e";
 import { WORLD_SCALE_LIST, WORLD_SCALE_PROFILES, WorldScale } from "@/lib/worldScale";
+import { GENDER_OPTIONS } from "@/lib/gender";
 import {
   AbilityKey,
   CampaignBundle,
+  CharacterGender,
   CampaignLethality,
   CampaignTone,
   ContentRating,
@@ -40,18 +42,9 @@ interface CampaignCreatorProps {
 
 const ABILITY_KEYS: AbilityKey[] = ["str", "dex", "con", "int", "wis", "cha"];
 
-const EPIC_NAMES = [
-  "Kaelen Vane",
-  "Seraphina Ashwood",
-  "Draven Thorne",
-  "Lyra Cuervo",
-  "Vaelor Ceniza",
-  "Morgath el Silencioso",
-  "Alaric de Valen",
-  "Nyx Sombragris",
-  "Cassian Hierrofrío",
-  "Isolde Nocturna",
-];
+const NAMES_FEMALE = ["Seraphina Ashwood", "Lyra Cuervo", "Isolde Nocturna", "Elowen Brasa", "Maren Vientohondo", "Ysolde de Valen"];
+const NAMES_MALE = ["Kaelen Vane", "Draven Thorne", "Vaelor Ceniza", "Morgath el Silencioso", "Alaric de Valen", "Cassian Hierrofrío"];
+const NAMES_ANY = ["Nyx Sombragris", "Ash Velarren", "Rook Ceniza", "Sable Hierrofrío"];
 
 const APPEARANCE_CHIPS = [
   "Cicatriz cruzando la ceja",
@@ -106,6 +99,7 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
   const [classId, setClassId] = useState("rogue");
   const [backgroundId, setBackgroundId] = useState("criminal");
   const [alignment, setAlignment] = useState("Caótico Neutral");
+  const [gender, setGender] = useState<CharacterGender | null>(null);
   const [abilities, setAbilities] = useState<Record<AbilityKey, number>>({
     ...CLASSES.find((c) => c.id === "rogue")!.defaultArray,
   });
@@ -179,7 +173,8 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
   };
 
   const handleRandomName = () => {
-    const choices = EPIC_NAMES.filter((n) => n !== name);
+    const pool = gender === "female" ? NAMES_FEMALE : gender === "male" ? NAMES_MALE : [...NAMES_FEMALE, ...NAMES_MALE, ...NAMES_ANY];
+    const choices = pool.filter((n) => n !== name);
     setName(choices[Math.floor(Math.random() * choices.length)] || "Kaelen Vane");
   };
 
@@ -240,6 +235,7 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
             classId,
             backgroundId,
             alignment,
+            gender: gender ?? undefined,
             abilities,
             backstory,
             appearance,
@@ -445,6 +441,25 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
                 placeholder="Escribe tu nombre..."
                 className="w-full max-w-md border-b-2 border-[#e2c48f]/50 bg-transparent pb-3 text-center font-display text-3xl font-bold tracking-wider text-amber-100 placeholder:text-stone-600 focus:border-[#ead3a6] focus:outline-none sm:text-4xl"
               />
+
+              <div className="mt-1 flex items-center gap-1" role="radiogroup" aria-label="Cómo te tratan">
+                {GENDER_OPTIONS.map((g) => (
+                  <button
+                    key={g.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={gender === g.id}
+                    onClick={() => setGender(g.id)}
+                    className={`rounded-[3px] border px-4 py-1.5 font-display text-[16px] transition cursor-pointer ${
+                      gender === g.id
+                        ? "border-[var(--gold)] bg-[rgba(200,163,107,.12)] text-[var(--gold-2)]"
+                        : "border-[var(--line-2)] text-stone-400 hover:text-stone-100"
+                    }`}
+                  >
+                    {g.label}
+                  </button>
+                ))}
+              </div>
 
               <button
                 type="button"

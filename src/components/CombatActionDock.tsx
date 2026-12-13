@@ -17,7 +17,11 @@ import {
 } from "lucide-react";
 import { getWeaponRangeInfo, tileDistanceFt } from "@/lib/battlemap";
 import { isPlayerTurnActive, normalizeEconomy } from "@/lib/combatEngine";
+import { inferSpellTacticalMeta } from "@/lib/spellTemplates";
+import { SpellHoverCard } from "./SpellHoverCard";
 import { Character, CombatState, Spell } from "@/types/game";
+
+const ROMAN = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX"];
 
 interface CombatActionDockProps {
   combat: CombatState;
@@ -53,6 +57,7 @@ export function CombatActionDock({
   onEndTurn,
 }: CombatActionDockProps) {
   const [spellsOpen, setSpellsOpen] = useState(false);
+  const [hoveredSpell, setHoveredSpell] = useState<{ spell: Spell; anchor: DOMRect } | null>(null);
 
   const livingEnemies = useMemo(
     () => combat.combatants.filter((c) => c.kind === "enemy" && c.currentHp > 0),
@@ -106,6 +111,10 @@ export function CombatActionDock({
   const isFighter = cls.includes("guerrero");
   const isBarbarian = cls.includes("bárbaro") || cls.includes("barbaro");
   const hasSpells = character.spells.length > 0;
+  const slotLevels = Object.entries(character.spellSlots || {})
+    .map(([lvl, s]) => ({ level: Number(lvl), max: s?.max ?? 0, current: Math.max(0, s?.current ?? 0) }))
+    .filter((s) => s.level >= 1 && s.level <= 9 && s.max > 0)
+    .sort((a, b) => a.level - b.level);
 
   const turnCompleteHint =
     econ.actionUsed &&
@@ -189,6 +198,38 @@ export function CombatActionDock({
         </button>
       </div>
 
+      {/* Spell slots, always in sight: one gem per slot, lit while it is available */}
+      {slotLevels.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-amber-400/15 py-1.5">
+          <span className="font-display text-[10px] font-bold uppercase tracking-[0.14em] text-purple-200/80">Espacios</span>
+          {slotLevels.map(({ level, max, current }) => (
+            <div
+              key={level}
+              title={`Nivel ${level}: ${current} de ${max} espacios disponibles`}
+              className={`flex items-center gap-1 rounded-lg border px-1.5 py-0.5 ${
+                current > 0 ? "border-purple-400/30 bg-purple-500/10" : "border-stone-700/60 bg-black/30 opacity-60"
+              }`}
+            >
+              <span className={`font-serif text-[11px] font-bold ${current > 0 ? "text-amber-200" : "text-stone-500"}`}>
+                {ROMAN[level]}
+              </span>
+              <span className="flex items-center gap-[3px]">
+                {Array.from({ length: max }, (_, i) => (
+                  <span
+                    key={i}
+                    className={`block h-2.5 w-2.5 rotate-45 rounded-[2px] border ${
+                      i < current
+                        ? "border-purple-200/80 bg-gradient-to-br from-fuchsia-300 to-purple-600 shadow-[0_0_6px_rgba(192,132,252,0.75)]"
+                        : "border-stone-500/50 bg-black/50"
+                    }`}
+                  />
+                ))}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* Optional Expandable BG3 Spell Hotbar */}
       {hasSpells && spellsOpen && (
         <div className="mt-2 flex flex-wrap items-center gap-1.5 rounded-xl border border-purple-400/30 bg-purple-950/25 p-2">
@@ -196,13 +237,22 @@ export function CombatActionDock({
             const slot = sp.level > 0 ? character.spellSlots[String(sp.level)] : null;
             const outOfSlots = sp.level > 0 && (!slot || slot.current <= 0);
             const isActive = activeSpell?.id === sp.id;
+            const narrative = inferSpellTacticalMeta(sp).narrativeOnly;
+            const showCard = (el: HTMLElement) => setHoveredSpell({ spell: sp, anchor: el.getBoundingClientRect() });
             return (
-              <button
+              <span
                 key={sp.id}
+                className="inline-flex"
+                onPointerEnter={(e) => showCard(e.currentTarget)}
+                onPointerLeave={() => setHoveredSpell((h) => (h?.spell.id === sp.id ? null : h))}
+                onFocus={(e) => showCard(e.currentTarget)}
+                onBlur={() => setHoveredSpell(null)}
+              >
+              <button
                 type="button"
-                disabled={locked || econ.actionUsed || outOfSlots}
+                disabled={locked || econ.actionUsed || outOfSlots || narrative}
                 onClick={() => onSelectSpell(isActive ? null : sp)}
-                title={`${sp.name} (Nv.${sp.level} · ${sp.range}${sp.damageDice ? ` · ${sp.damageDice}` : ""}) — ${sp.description}`}
+                aria-label={`${sp.name}, nivel ${sp.level}`}
                 className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-semibold transition cursor-pointer disabled:opacity-30 ${
                   isActive
                     ? "border-orange-400 bg-orange-500/30 text-amber-100 shadow-lg"
@@ -211,13 +261,18 @@ export function CombatActionDock({
               >
                 <Sparkles className="h-3 w-3 text-purple-300" />
                 <span>{sp.name}</span>
+                {narrative && <span className="text-[9px] font-normal italic text-purple-200/70">(chat)</span>}
                 <span className="rounded bg-black/45 px-1 font-mono text-[9px] text-amber-200">
                   {sp.level === 0 ? "Truco" : `Nv.${sp.level} (${slot?.current ?? 0})`}
                 </span>
               </button>
+              </span>
             );
           })}
         </div>
+      )}
+      {hasSpells && spellsOpen && hoveredSpell && (
+        <SpellHoverCard anchor={hoveredSpell.anchor} spell={hoveredSpell.spell} character={character} />
       )}
 
       {/* Row 2: BG3 Action & Bonus Buttons */}

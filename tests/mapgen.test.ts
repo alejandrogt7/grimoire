@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { extractMapMemory, floodReachable, generateTacticalMap } from "../src/lib/mapgen";
+import { chooseMapSize, extractMapMemory, floodReachable, generateTacticalMap, MAP_SIZES, MapSize } from "../src/lib/mapgen";
 import {
   describeBattlemapForAI,
   findGridPath,
@@ -84,6 +84,7 @@ test("the same place gives the same map; another area of it gives a different on
 
 test("features asked by the AI shape the map", () => {
   const tavern = generateTacticalMap({ locationName: "La Jarra Rota", biome: "tavern", features: ["barra", "altillo", "chimenea"] });
+  assert.deepEqual(tavern.features, ["barra", "altillo", "chimenea"], "the map keeps the features so it can be rebuilt in another biome");
   assert.ok(tavern.terrain!.some((r) => r.includes("^")), "mezzanine");
   assert.ok(tavern.props.some((p) => p.type === "counter"), "bar counter");
   assert.ok(tavern.props.some((p) => p.type === "brazier"), "fireplace");
@@ -193,4 +194,39 @@ test("short improvised stunts are deeds, not free dialogue", () => {
   assert.equal(classifyCombatChatIntent("Corto la cuerda de la lámpara"), "mechanical");
   assert.equal(classifyCombatChatIntent("¡Venid a por mí, cobardes!"), "dialogue");
   assert.equal(classifyCombatChatIntent("¿Quién os paga?"), "dialogue");
+});
+
+test("every biome stays valid at every map size", () => {
+  const sizes: MapSize[] = ["small", "medium", "large", "huge"];
+  for (const size of sizes) {
+    for (const biome of BIOMES) {
+      for (const place of PLACES.slice(0, 6)) {
+        const map = generateTacticalMap({ locationName: place, biome, size });
+        const tag = `${size}/${biome}/${place}`;
+        assert.equal(map.cols, MAP_SIZES[size].w, tag);
+        assert.equal(map.rows, MAP_SIZES[size].h, tag);
+        assert.ok(map.terrain!.every((r) => r.length === map.cols), tag);
+        assert.ok(map.spawns!.player.length >= 2 && map.spawns!.enemy.length >= 2, `${tag} spawns`);
+        const reach = floodReachable(map, map.spawns!.player[0]);
+        assert.ok(map.spawns!.enemy.every((e) => reach.has(`${e.x},${e.y}`)), `${tag}: enemies unreachable`);
+        // Everything inside the bounds
+        assert.ok(map.props.every((p) => p.x >= 0 && p.y >= 0 && p.x < map.cols && p.y < map.rows), `${tag} prop out of bounds`);
+      }
+    }
+  }
+});
+
+test("the map size follows the place and the crowd", () => {
+  assert.equal(chooseMapSize({ locationName: "Celda de la torre", biome: "dungeon" }), "small");
+  assert.equal(chooseMapSize({ locationName: "Taberna del Yunque", biome: "tavern" }), "medium");
+  assert.equal(chooseMapSize({ locationName: "Ruinas del Templo de Amaunator", biome: "crypt" }), "large");
+  assert.equal(chooseMapSize({ locationName: "Caverna enorme de los Ecos", biome: "cave" }), "huge");
+  // A crowd enlarges even a small place
+  assert.equal(chooseMapSize({ locationName: "Taberna del Yunque", biome: "tavern", combatantCount: 8 }), "large");
+  assert.equal(chooseMapSize({ locationName: "Cueva", biome: "cave", combatantCount: 20 }), "huge");
+  // The size is part of the map, so the same place and size always give the same map
+  const a = generateTacticalMap({ locationName: "Ruinas del Templo", biome: "crypt", combatantCount: 9 });
+  const b = generateTacticalMap({ locationName: "Ruinas del Templo", biome: "crypt", combatantCount: 9 });
+  assert.deepEqual(a.terrain, b.terrain);
+  assert.equal(a.mapSize, "large");
 });

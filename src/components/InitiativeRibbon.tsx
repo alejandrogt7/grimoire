@@ -1,15 +1,23 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import { Flame, Shield, Skull, Swords, Zap } from "lucide-react";
-import { CombatState } from "@/types/game";
+import { tileDistanceFt } from "@/lib/battlemap";
+import { Combatant, CombatState } from "@/types/game";
+import { EnemyHoverCard } from "./EnemyStatCard";
 
 interface InitiativeRibbonProps {
   combat: CombatState;
 }
 
 export function InitiativeRibbon({ combat }: InitiativeRibbonProps) {
+  const [examined, setExamined] = useState<{ unit: Combatant; anchor: DOMRect } | null>(null);
   if (!combat.active) return null;
+  const player = combat.combatants.find((c) => c.kind === "player");
+  const distanceTo = (u: Combatant) =>
+    player && typeof player.x === "number" && typeof u.x === "number" && typeof player.y === "number" && typeof u.y === "number"
+      ? tileDistanceFt({ x: player.x, y: player.y }, { x: u.x, y: u.y })
+      : null;
 
   const activeIdx =
     ((combat.turnIndex % Math.max(1, combat.combatants.length)) +
@@ -52,7 +60,9 @@ export function InitiativeRibbon({ combat }: InitiativeRibbonProps) {
               return (
                 <div
                   key={unit.id}
-                  className={`flex shrink-0 flex-col rounded-xl border px-2.5 py-1 transition ${cardStyle}`}
+                  onPointerEnter={(e) => unit.kind !== "player" && setExamined({ unit, anchor: e.currentTarget.getBoundingClientRect() })}
+                  onPointerLeave={() => setExamined((x) => (x?.unit.id === unit.id ? null : x))}
+                  className={`flex shrink-0 flex-col rounded-xl border px-2.5 py-1 transition ${cardStyle} ${unit.kind !== "player" ? "cursor-help hover:brightness-125" : ""}`}
                 >
                   <div className="flex items-center gap-1.5 text-[11px]">
                     <span className="rounded bg-black/50 px-1 py-0.5 font-mono text-[10px] font-bold">
@@ -105,6 +115,14 @@ export function InitiativeRibbon({ combat }: InitiativeRibbonProps) {
             })}
           </div>
         </div>
+
+        {examined && (
+          <EnemyHoverCard
+            anchor={examined.anchor}
+            unit={combat.combatants.find((c) => c.id === examined.unit.id) ?? examined.unit}
+            distanceFt={distanceTo(examined.unit)}
+          />
+        )}
 
         {/* Turn Ownership Indicator */}
         <div className="hidden shrink-0 items-center sm:flex">

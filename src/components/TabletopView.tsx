@@ -30,7 +30,7 @@ import { ambientAudio, detectAmbientScene } from "@/lib/ambientAudio";
 import { sfxAudio } from "@/lib/sfxAudio";
 import { getWeaponRangeInfo } from "@/lib/battlemap";
 import { normalizeEconomy } from "@/lib/combatEngine";
-import { computeAutoAdvantage, getPassivePerception, xpForNextLevel } from "@/lib/rules";
+import { computeAutoAdvantage, formatMod, getPassivePerception, xpForNextLevel } from "@/lib/rules";
 import { inferSpellTacticalMeta } from "@/lib/spellTemplates";
 import { CONDITIONS } from "@/lib/srd5e";
 import {
@@ -198,6 +198,7 @@ export function TabletopView({
   const [combatViewMode, setCombatViewMode] = useState<"board" | "chronicle">("board");
   const [combatChatOpen, setCombatChatOpen] = useState(true);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const autoDamageTrayRef = useRef<string | null>(null);
 
   const pushBoardVfx = (ev: Omit<BoardVfxEvent, "id">) => {
     setVfxQueue((prev) => [...prev.slice(-10), { ...ev, id: crypto.randomUUID() }]);
@@ -369,7 +370,7 @@ export function TabletopView({
     if (!formula) return { count: 1, sides: fallbackSides };
     const m = formula.toLowerCase().replace(/\s+/g, "").match(/^(\d*)d(\d+)/);
     if (!m) return { count: 1, sides: fallbackSides };
-    const count = Math.max(1, Math.min(6, parseInt(m[1] || "1", 10)));
+    const count = Math.max(1, Math.min(12, parseInt(m[1] || "1", 10)));
     const s = parseInt(m[2], 10);
     const sides: DieSides =
       s === 4 || s === 6 || s === 8 || s === 10 || s === 12 || s === 20 || s === 100
@@ -562,7 +563,8 @@ export function TabletopView({
       | "set_map_biome"
       | "set_map_floor"
       | "toggle_prop"
-      | "toggle_surface";
+      | "toggle_surface"
+      | "roll_damage";
     targetId?: string;
     combatantId?: string;
     spellId?: string;
@@ -600,6 +602,8 @@ export function TabletopView({
             ? "Desplazando ficha en el tablero 2D..."
             : payload.type === "weapon_attack"
               ? "Resolviendo impacto de combate..."
+              : payload.type === "roll_damage"
+                ? "Aplicando el daño..."
               : payload.type === "cast_spell"
                 ? "Canalizando conjuro..."
                 : "Aplicando maniobra táctica..."
@@ -639,7 +643,11 @@ export function TabletopView({
               if (ranged) sfxAudio.playArrow();
               else sfxAudio.playSlash(roll.critical === "nat20");
               const hitText = roll.success
-                ? `${roll.critical === "nat20" ? "¡CRÍTICO! " : ""}-${roll.damageRoll?.total ?? "?"}`
+                ? roll.damageRoll
+                  ? `${roll.critical === "nat20" ? "¡CRÍTICO! " : ""}-${roll.damageRoll.total}`
+                  : roll.critical === "nat20"
+                    ? "¡CRÍTICO!"
+                    : "¡IMPACTO!"
                 : "FALLO";
               pushBoardVfx({
                 kind: ranged ? "arrow" : "slash",
@@ -650,6 +658,22 @@ export function TabletopView({
                 color: roll.success ? (roll.critical === "nat20" ? "#fde047" : "#fb7185") : "#a8a29e",
                 text: hitText,
               });
+            } else if (payload.type === "roll_damage") {
+              const pd = bundle.campaign.combatState.pendingDamage;
+              const victim = pd ? bundle.campaign.combatState.combatants.find((c) => c.id === pd.targetId) : undefined;
+              if (victim && typeof victim.x === "number" && typeof victim.y === "number") {
+                sfxAudio.playSlash(roll.critical === "nat20");
+                pushBoardVfx({
+                  kind: pd?.source === "spell" ? "spell" : "slash",
+                  fromX: playerBefore.x,
+                  fromY: playerBefore.y,
+                  toX: victim.x,
+                  toY: victim.y,
+                  color: roll.critical === "nat20" ? "#fde047" : "#fb7185",
+                  radiusFt: 5,
+                  text: `-${roll.total}`,
+                });
+              }
             } else if (payload.type === "shove") {
               sfxAudio.playSlash(false);
               pushBoardVfx({
@@ -758,7 +782,11 @@ export function TabletopView({
     if (payload.type === "cast_spell" && payload.spellId) {
       const sp = bundle.character.spells.find((s) => s.id === payload.spellId);
       const meta = sp ? inferSpellTacticalMeta(sp) : null;
-      const isSingleAttack = meta && !meta.isHealing && meta.shape === "single";
+      if (meta?.controlCondition) {
+        void dispatchCombatAction(payload);
+        return;
+      }
+      const isSingleAttack = meta && !meta.isHealing && meta.shape === "single" && !meta.autoHit;
       const { count, sides } = isSingleAttack
         ? { count: 1, sides: 20 as DieSides }
         : parseFormulaDice(sp?.damageDice || "2d6", 6);
@@ -910,8 +938,66 @@ export function TabletopView({
     !bundle.character.deathSaves?.stabilized &&
     (bundle.character.deathSaves?.failures ?? 0) < 3;
 
+  const pendingDamage = bundle.campaign.combatState.active
+    ? bundle.campaign.combatState.pendingDamage
+    : undefined;
+  const pendingDamageDice = (() => {
+    if (!pendingDamage) return null;
+    const main = parseFormulaDice(pendingDamage.dice, 8);
+    const extra = pendingDamage.extraDice ? parseFormulaDice(pendingDamage.extraDice, 6) : null;
+    // Extra dice of the same type (Sneak Attack with a d6 weapon) are thrown together
+    const together = extra && extra.sides === main.sides;
+    return {
+      count: Math.min(12, main.count + (together ? extra.count : 0)),
+      sides: main.sides,
+      label: `${pendingDamage.dice}${together ? ` + ${pendingDamage.extraDice}` : ""}${pendingDamage.modifier ? formatMod(pendingDamage.modifier) : ""}${pendingDamage.extraDice && !together ? ` (+${pendingDamage.extraDice} ${pendingDamage.extraLabel || ""})` : ""}`,
+    };
+  })();
+
+  const openDamageTray = () => {
+    if (!pendingDamage || !pendingDamageDice || busy || rolling) return;
+    setDiceTrayResult(null);
+    setDiceTrayResolving(false);
+    setDiceTrayRequest({
+      id: crypto.randomUUID(),
+      label: `Daño${pendingDamage.critical ? " CRÍTICO" : ""}: ${pendingDamage.sourceName} → ${pendingDamage.targetName}`,
+      sides: pendingDamageDice.sides,
+      count: pendingDamageDice.count,
+      advantage: "normal",
+      modifierHint: pendingDamage.modifier,
+      onThrowComplete: (rawRolls) => {
+        setDiceTrayResolving(true);
+        void dispatchCombatAction({ type: "roll_damage", clientRawRolls: rawRolls });
+      },
+    });
+  };
+
   const rollPromptsNode = (
     <>
+    {/* A hit waiting for its damage dice */}
+    {pendingDamage && pendingDamageDice && !diceTrayRequest && (
+      <div className="mx-auto mb-3 flex w-full max-w-3xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/60 bg-gradient-to-r from-[#2a1a08]/95 to-[#15100a]/95 px-5 py-3.5 shadow-xl backdrop-blur-md">
+        <div>
+          <div className="font-display text-sm font-bold text-[#f4d48c]">
+            {pendingDamage.critical ? "¡Crítico! " : "¡Impacto! "}
+            {pendingDamage.sourceName} → {pendingDamage.targetName}
+          </div>
+          <div className="mt-1 text-xs text-stone-300">
+            {pendingDamage.attackTotal} contra CA {pendingDamage.targetAc} · Tira el daño:{" "}
+            <span className="font-mono text-amber-200">{pendingDamageDice.label}</span>
+            {pendingDamage.critical && <span className="text-amber-300"> (dados doblados)</span>}
+          </div>
+        </div>
+        <button
+          type="button"
+          disabled={busy || rolling}
+          onClick={openDamageTray}
+          className="brass-button inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold disabled:opacity-50 cursor-pointer"
+        >
+          <Dices className="h-4 w-4" /> Tirar daño
+        </button>
+      </div>
+    )}
     {/* Death Saving Throw Banner at 0 HP */}
     {bundle.character.currentHp === 0 &&
       !bundle.character.deathSaves?.stabilized &&
@@ -1093,6 +1179,15 @@ export function TabletopView({
       </form>
     </div>
   );
+
+  // Throwing damage follows the hit straight away, once the attack dice have been shown
+  useEffect(() => {
+    if (!pendingDamage || diceTrayRequest || busy || rolling) return;
+    if (autoDamageTrayRef.current === pendingDamage.id) return;
+    autoDamageTrayRef.current = pendingDamage.id;
+    openDamageTray();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingDamage?.id, diceTrayRequest, busy, rolling]);
 
   return (
     <div className="flex h-screen flex-col overflow-hidden">
@@ -1406,7 +1501,7 @@ export function TabletopView({
               />
 
               {/* Rolls the DM asks for and death saves float over the board, never hidden */}
-              {((bundle.campaign.pendingRoll && !rolling) || pendingDeathSave || error) && (
+              {((bundle.campaign.pendingRoll && !rolling) || pendingDeathSave || error || (pendingDamage && !diceTrayRequest)) && (
                 <div className="pointer-events-none absolute inset-x-0 bottom-12 z-30 flex justify-center px-4">
                   <div className="pointer-events-auto w-full max-w-2xl drop-shadow-2xl">{rollPromptsNode}</div>
                 </div>

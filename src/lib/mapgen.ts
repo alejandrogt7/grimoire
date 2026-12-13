@@ -152,14 +152,31 @@ export function parseMapFeatures(
 
 // ─── Builder ────────────────────────────────────────────────────────────────
 
-const W = 16;
-const H = 12;
+const BASE_W = 16;
+const BASE_H = 12;
+
+export type MapSize = "small" | "medium" | "large" | "huge";
+export const MAP_SIZES: Record<MapSize, { w: number; h: number }> = {
+  small: { w: 14, h: 11 },
+  medium: { w: 16, h: 12 },
+  large: { w: 22, h: 16 },
+  huge: { w: 30, h: 21 },
+};
+
+// Generation is synchronous, so the builders read the size of the map being built from here.
+let W = BASE_W;
+let H = BASE_H;
+/** Column / row at a fraction of the map, so layouts stretch with the size. */
+const fx = (f: number) => Math.round(f * (W - 1));
+const fy = (f: number) => Math.round(f * (H - 1));
 
 type Coord = { x: number; y: number };
 
 class Builder {
   readonly w = W;
   readonly h = H;
+  /** Area relative to the base 16×12 map: prop counts grow with it. */
+  readonly scale = (W * H) / (BASE_W * BASE_H);
   readonly t: BattlemapTerrainCode[][];
   readonly props: BattlemapProp[] = [];
   /** Tiles that must stay free of props (entrances, walkways). */
@@ -188,6 +205,11 @@ class Builder {
   }
   int(a: number, b: number) {
     return a + Math.floor(this.rng() * (b - a + 1));
+  }
+  /** A count tuned for the base map, scaled to this map's area. */
+  n(a: number, b: number) {
+    const lo = Math.round(a * this.scale);
+    return this.int(lo, Math.max(lo, Math.round(b * this.scale)));
   }
   chance(p: number) {
     return this.rng() < p;
@@ -281,7 +303,7 @@ class Builder {
 
 // ─── Biome builders (canonical orientation: player enters from the south) ───
 
-const INNER = { x0: 1, y0: 1, x1: W - 2, y1: H - 2 };
+const inner = () => ({ x0: 1, y0: 1, x1: W - 2, y1: H - 2 });
 
 function walledRoom(b: Builder, opts: { partition?: boolean; cut?: boolean } = {}) {
   b.rect(1, 1, W - 2, H - 2, ".");
@@ -355,17 +377,23 @@ function buildTavern(b: Builder) {
   for (let x = cx0; x < cx0 + len; x++) b.clear(x, 2);
 
   // Fireplace on the side opposite the mezzanine, with a rug in front
-  const fx = mezzSide === "left" ? W - 2 : 1;
-  const fy = b.int(5, 7);
-  b.add("brazier", fx, fy, { label: "Chimenea (+2 CA)" });
-  const rugX = mezzSide === "left" ? fx - 2 : fx + 1;
-  for (let y = fy - 1; y <= fy + 1; y++) for (let x = rugX; x <= rugX + 1; x++) if (b.get(x, y) === ".") b.set(x, y, ",");
+  const fireX = mezzSide === "left" ? W - 2 : 1;
+  const fireY = b.int(5, 7);
+  b.add("brazier", fireX, fireY, { label: "Chimenea (+2 CA)" });
+  const rugX = mezzSide === "left" ? fireX - 2 : fireX + 1;
+  for (let y = fireY - 1; y <= fireY + 1; y++) for (let x = rugX; x <= rugX + 1; x++) if (b.get(x, y) === ".") b.set(x, y, ",");
 
-  b.scatter("table", b.int(6, 8), { x0: 2, y0: 5, x1: W - 3, y1: H - 3 }, 1);
-  if (b.has("chandelier") || b.chance(0.55)) b.add("chandelier", Math.floor(W / 2) + b.int(-1, 1), b.int(5, 6));
-  if (b.chance(0.4) || b.has("pillars")) b.scatter("pillar", 2, { x0: 4, y0: 5, x1: W - 5, y1: 7 }, 2);
-  b.scatter("barrel", b.int(1, 3), INNER, 1);
-  if (b.has("crates")) b.scatter("crate", 2, INNER, 1);
+  b.scatter("table", b.n(6, 8), { x0: 2, y0: 5, x1: W - 3, y1: H - 3 }, 1);
+  if (b.has("chandelier") || b.chance(0.55)) {
+    b.add("chandelier", Math.floor(W / 2) + b.int(-1, 1), b.int(5, 6));
+    if (W >= 20) {
+      b.add("chandelier", fx(0.25), fy(0.6));
+      b.add("chandelier", fx(0.75), fy(0.6));
+    }
+  }
+  if (b.chance(0.4) || b.has("pillars")) b.scatter("pillar", b.n(2, 2), { x0: 4, y0: 5, x1: W - 5, y1: Math.max(7, H - 5) }, 2);
+  b.scatter("barrel", b.n(1, 3), inner(), 1);
+  if (b.has("crates")) b.scatter("crate", 2, inner(), 1);
 }
 
 function buildWarehouse(b: Builder) {
@@ -379,7 +407,7 @@ function buildWarehouse(b: Builder) {
     b.scatter("crate", 2, { x0: 2, y0: 1, x1: W - 3, y1: 2 }, 0, {}, (x, y) => b.get(x, y) === "^");
   }
   // Stacks of goods forming aisles
-  const stacks = b.int(3, 5);
+  const stacks = b.n(3, 5);
   for (let i = 0; i < stacks; i++) {
     const vertical = b.chance(0.5);
     const len = b.int(2, 3);
@@ -391,10 +419,10 @@ function buildWarehouse(b: Builder) {
       b.add(b.chance(0.75) ? "crate" : "barrel", sx, sy);
     }
   }
-  b.scatter("shelf", b.int(2, 3), { x0: 1, y0: 4, x1: 1, y1: H - 3 }, 0);
-  b.scatter("shelf", b.int(1, 3), { x0: W - 2, y0: 4, x1: W - 2, y1: H - 3 }, 0);
+  b.scatter("shelf", b.n(2, 3), { x0: 1, y0: 4, x1: 1, y1: H - 3 }, 0);
+  b.scatter("shelf", b.n(1, 3), { x0: W - 2, y0: 4, x1: W - 2, y1: H - 3 }, 0);
   b.scatter("cart", 1, { x0: 3, y0: H - 4, x1: W - 4, y1: H - 3 }, 1, { orient: 0 });
-  if (b.has("hay")) b.scatter("haystack", 2, INNER, 1);
+  if (b.has("hay")) b.scatter("haystack", 2, inner(), 1);
 }
 
 function buildThroneRoom(b: Builder) {
@@ -421,8 +449,8 @@ function buildThroneRoom(b: Builder) {
     b.set(1, H - 3, "=");
   }
   b.add("chandelier", cx - 1, 5);
-  if (b.chance(0.5)) b.add("chandelier", cx, 8);
-  b.scatter("table", b.int(0, 2), { x0: 2, y0: 5, x1: W - 3, y1: H - 3 }, 2);
+  if (b.chance(0.5) || W >= 20) b.add("chandelier", cx, fy(0.66));
+  b.scatter("table", b.n(0, 2), { x0: 2, y0: 5, x1: W - 3, y1: H - 3 }, 2);
 }
 
 function buildCrypt(b: Builder) {
@@ -438,17 +466,19 @@ function buildCrypt(b: Builder) {
   // Rows of sarcophagi
   const colA = b.int(3, 5);
   const colB = W - 1 - colA;
+  const cols = [colA, colB];
+  // Wide crypts get more rows of tombs, keeping the central aisle to the altar free
+  if (W >= 20) for (const c of [colA + 4, colB - 4]) if (Math.abs(c - cx) >= 3) cols.push(c);
   for (let y = 4; y <= H - 4; y += 2) {
-    if (b.chance(0.8)) b.add("sarcophagus", colA, y, { orient: 1 });
-    if (b.chance(0.8)) b.add("sarcophagus", colB, y, { orient: 1 });
+    for (const c of cols) if (b.chance(0.8)) b.add("sarcophagus", c, y, { orient: 1 });
   }
-  b.scatter("pillar", b.int(2, 4), { x0: 2, y0: 3, x1: W - 3, y1: H - 4 }, 2);
-  if (b.has("statues") || b.chance(0.4)) b.scatter("statue", 2, INNER, 2);
-  for (let i = 0; i < b.int(2, 4); i++) {
+  b.scatter("pillar", b.n(2, 4), { x0: 2, y0: 3, x1: W - 3, y1: H - 4 }, 2);
+  if (b.has("statues") || b.chance(0.4)) b.scatter("statue", 2, inner(), 2);
+  for (let i = 0; i < b.n(2, 4); i++) {
     b.blob(b.int(2, W - 3), b.int(3, H - 3), b.int(2, 4), ":", (x, y) => b.get(x, y) === "." && !b.propAt(x, y));
   }
   if (b.has("chasm")) {
-    const sy = b.int(4, 6);
+    const sy = b.int(fy(0.33), fy(0.5));
     for (let x = b.int(2, 4); x < W - b.int(3, 6); x++) {
       if (b.get(x, sy) === "." && !b.propAt(x, sy)) b.set(x, sy, "w");
       if (b.chance(0.4) && b.get(x, sy + 1) === "." && !b.propAt(x, sy + 1)) b.set(x, sy + 1, "w");
@@ -492,10 +522,16 @@ function buildDungeon(b: Builder) {
   if (ruins) {
     // Outdoor ruins: broken building shells on grass
     const rooms = [
-      carveRoom(b, b.int(1, 3), H - 5, b.int(11, 13), H - 2),
-      carveRoom(b, b.int(1, 4), 1, b.int(6, 8), b.int(4, 5)),
-      carveRoom(b, b.int(9, 10), 1, W - 2, b.int(3, 5)),
+      carveRoom(b, b.int(1, 3), H - 5, b.int(fx(0.69), fx(0.82)), H - 2),
+      carveRoom(b, b.int(1, 4), 1, b.int(fx(0.4), fx(0.53)), b.int(fy(0.36), fy(0.45))),
+      carveRoom(b, b.int(fx(0.6), fx(0.67)), 1, W - 2, b.int(fy(0.27), fy(0.45))),
     ];
+    // Bigger ruins: more broken shells in the middle band
+    for (let i = 0; i < Math.round(b.scale) - 1; i++) {
+      const x0 = b.int(2, W - 8);
+      const y0 = b.int(fy(0.3), fy(0.55));
+      rooms.push(carveRoom(b, x0, y0, x0 + b.int(3, 5), Math.min(H - 6, y0 + b.int(2, 3))));
+    }
     for (const r of rooms) {
       for (let x = r.x0 - 1; x <= r.x1 + 1; x++) {
         if (b.get(x, r.y0 - 1) === "g") b.set(x, r.y0 - 1, "#");
@@ -510,24 +546,26 @@ function buildDungeon(b: Builder) {
     for (let y = 0; y < H; y++)
       for (let x = 0; x < W; x++)
         if (b.get(x, y) === "#" && b.chance(0.42)) b.set(x, y, b.chance(0.6) ? ":" : "g");
-    b.scatter("statue", b.int(1, 2), INNER, 2, { label: "Estatua derribada (+5 CA)" });
-    b.scatter("pillar", b.int(2, 4), INNER, 2);
-    b.scatter("rock", b.int(2, 3), INNER, 2);
-    b.scatter("bush", b.int(3, 5), INNER, 1);
-    b.scatter("tree", b.int(1, 3), INNER, 2);
+    b.scatter("statue", b.n(1, 2), inner(), 2, { label: "Estatua derribada (+5 CA)" });
+    b.scatter("pillar", b.n(2, 4), inner(), 2);
+    b.scatter("rock", b.n(2, 3), inner(), 2);
+    b.scatter("bush", b.n(3, 5), inner(), 1);
+    b.scatter("tree", b.n(1, 3), inner(), 2);
     if (b.has("ledge") || b.chance(0.4)) {
-      const cells = b.blob(b.int(3, W - 4), b.int(2, 4), b.int(6, 9), "^", (x, y) => b.get(x, y) === "g" || b.get(x, y) === ".");
+      const cells = b.blob(b.int(3, W - 4), b.int(2, 4), b.n(6, 9), "^", (x, y) => b.get(x, y) === "g" || b.get(x, y) === ".");
       const edge = cells.find((c) => b.get(c.x, c.y + 1) === "g" || b.get(c.x, c.y + 1) === ".");
       if (edge) b.set(edge.x, edge.y + 1, "=");
     }
     return;
   }
   // Classic dungeon: rooms joined by corridors
-  const south = carveRoom(b, b.int(3, 5), H - 5, b.int(9, 12), H - 2);
-  const north = carveRoom(b, b.int(3, 6), 1, b.int(9, 12), b.int(3, 4));
+  const south = carveRoom(b, b.int(fx(0.2), fx(0.33)), H - 5, b.int(fx(0.6), fx(0.8)), H - 2);
+  const north = carveRoom(b, b.int(fx(0.2), fx(0.4)), 1, b.int(fx(0.6), fx(0.8)), b.int(fy(0.27), fy(0.36)));
   const rooms = [south, north];
-  if (b.chance(0.7)) rooms.push(carveRoom(b, 1, b.int(4, 5), b.int(3, 4), b.int(7, 8)));
-  if (b.chance(0.7)) rooms.push(carveRoom(b, W - 1 - b.int(3, 4), b.int(4, 5), W - 2, b.int(7, 8)));
+  if (b.chance(0.7)) rooms.push(carveRoom(b, 1, b.int(fy(0.36), fy(0.45)), b.int(fx(0.2), fx(0.27)), b.int(fy(0.64), fy(0.73))));
+  if (b.chance(0.7)) rooms.push(carveRoom(b, W - 1 - b.int(fx(0.2), fx(0.27)), b.int(fy(0.36), fy(0.45)), W - 2, b.int(fy(0.64), fy(0.73))));
+  // Big dungeons get a central hall between both ends
+  if (b.scale > 1.5) rooms.push(carveRoom(b, fx(0.33), fy(0.4), fx(0.67), fy(0.62)));
   for (let i = 1; i < rooms.length; i++) carveCorridor(b, rooms[i - 1], rooms[i]);
   carveCorridor(b, south, north);
   b.set(Math.floor((south.x0 + south.x1) / 2), H - 1, ".");
@@ -538,10 +576,10 @@ function buildDungeon(b: Builder) {
       b.add("pillar", r.x1 - 1, r.y0 + 1);
     }
   }
-  b.scatter("crate", b.int(1, 3), INNER, 1);
-  b.scatter("barrel", b.int(1, 2), INNER, 1);
-  b.scatter("brazier", b.int(1, 2), INNER, 2);
-  if (b.has("statues") || b.chance(0.35)) b.scatter("statue", 1, INNER, 2);
+  b.scatter("crate", b.n(1, 3), inner(), 1);
+  b.scatter("barrel", b.n(1, 2), inner(), 1);
+  b.scatter("brazier", b.n(1, 2), inner(), 2);
+  if (b.has("statues") || b.chance(0.35)) b.scatter("statue", 1, inner(), 2);
   if (b.has("rubble") || b.chance(0.5)) {
     b.blob(b.int(2, W - 3), b.int(3, H - 3), b.int(2, 4), ":", (x, y) => b.get(x, y) === "." && !b.propAt(x, y));
   }
@@ -574,26 +612,26 @@ function buildCave(b: Builder) {
   // A raised ledge with a natural ramp
   if (b.has("ledge") || b.chance(0.6)) {
     const left = b.chance(0.5);
-    const cells = b.blob(left ? b.int(2, 4) : b.int(W - 5, W - 3), b.int(2, 5), b.int(6, 9), "^", (x, y) => b.get(x, y) === "." && y < H - 3);
+    const cells = b.blob(left ? b.int(2, 4) : b.int(W - 5, W - 3), b.int(2, fy(0.45)), b.n(6, 9), "^", (x, y) => b.get(x, y) === "." && y < H - 3);
     const edge = cells.find((c) => b.get(c.x, c.y + 1) === ".");
     if (edge) b.set(edge.x, edge.y + 1, "=");
   }
   const poolC = b.has("water") || b.chance(0.5);
-  if (poolC) b.blob(b.int(3, W - 4), b.int(4, H - 5), b.int(3, 6), "~", (x, y) => b.get(x, y) === ".");
-  if (b.has("chasm") || b.has("river")) b.blob(b.int(4, W - 5), b.int(4, 7), b.int(3, 5), "w", (x, y) => b.get(x, y) === ".");
-  b.scatter("rock", b.int(3, 5), INNER, 1);
+  if (poolC) b.blob(b.int(3, W - 4), b.int(4, H - 5), b.n(3, 6), "~", (x, y) => b.get(x, y) === ".");
+  if (b.has("chasm") || b.has("river")) b.blob(b.int(4, W - 5), b.int(fy(0.33), fy(0.6)), b.n(3, 5), "w", (x, y) => b.get(x, y) === ".");
+  b.scatter("rock", b.n(3, 5), inner(), 1);
   b.blob(b.int(2, W - 3), b.int(3, H - 3), b.int(2, 4), ":", (x, y) => b.get(x, y) === ".");
-  if (b.has("campfire")) b.scatter("campfire", 1, INNER, 2);
-  if (b.has("crates") || b.has("barrels")) b.scatter("crate", 2, INNER, 1);
+  if (b.has("campfire")) b.scatter("campfire", 1, inner(), 2);
+  if (b.has("crates") || b.has("barrels")) b.scatter("crate", 2, inner(), 1);
 }
 
 function buildStreet(b: Builder) {
   b.rect(0, 0, W - 1, H - 1, ".");
   // North-south road with a cross street
-  const roadX0 = b.int(5, 7);
+  const roadX0 = b.int(fx(0.33), fx(0.47));
   const roadX1 = roadX0 + b.int(2, 3);
   b.rect(roadX0, 0, roadX1, H - 1, ",");
-  const crossY = b.int(4, 6);
+  const crossY = b.int(fy(0.33), fy(0.55));
   if (b.chance(0.75)) b.rect(0, crossY, W - 1, crossY + 1, ",");
   // Buildings (roofs, height 2) filling the blocks, separated by narrow alleys
   const blocks = [
@@ -614,7 +652,7 @@ function buildStreet(b: Builder) {
   }
   // Ladders and stacked crates against some walls (ways up to the roofs)
   let ladders = 0;
-  for (let tries = 0; tries < 60 && ladders < (b.has("roofs") ? 3 : 2); tries++) {
+  for (let tries = 0; tries < 60 && ladders < Math.round((b.has("roofs") ? 3 : 2) * Math.sqrt(b.scale)); tries++) {
     const x = b.int(1, W - 2);
     const y = b.int(1, H - 2);
     if (b.get(x, y) === "R" || !b.free(x, y)) continue;
@@ -625,9 +663,9 @@ function buildStreet(b: Builder) {
   }
   const sideArea = { x0: 0, y0: 1, x1: W - 1, y1: H - 2 };
   const offRoad = (x: number, y: number) => b.get(x, y) === "." && !(x >= roadX0 && x <= roadX1);
-  b.scatter("crate", b.int(2, 3), sideArea, 1, {}, offRoad);
-  b.scatter("barrel", b.int(2, 3), sideArea, 1, {}, offRoad);
-  if (b.has("stalls") || b.chance(0.5)) b.scatter("stall", b.int(2, 3), sideArea, 1, {}, (x, y) => b.get(x, y) !== "R");
+  b.scatter("crate", b.n(2, 3), sideArea, 1, {}, offRoad);
+  b.scatter("barrel", b.n(2, 3), sideArea, 1, {}, offRoad);
+  if (b.has("stalls") || b.chance(0.5)) b.scatter("stall", b.n(2, 3), sideArea, 1, {}, (x, y) => b.get(x, y) !== "R");
   b.scatter("cart", 1, { x0: roadX0, y0: 2, x1: roadX1, y1: H - 4 }, 2, { orient: 1 });
   if (b.has("well") || b.chance(0.4)) b.scatter("well", 1, { x0: 0, y0: crossY - 1, x1: W - 1, y1: crossY + 2 }, 2, {}, (x, y) => b.get(x, y) !== "R");
   if (b.has("hay")) b.scatter("haystack", 2, sideArea, 1, {}, offRoad);
@@ -639,7 +677,7 @@ function buildStreet(b: Builder) {
 
 function forestFloor(b: Builder) {
   b.rect(0, 0, W - 1, H - 1, "g");
-  for (let i = 0; i < 5; i++) b.blob(b.int(1, W - 2), b.int(1, H - 2), b.int(3, 6), ".", (x, y) => b.get(x, y) === "g");
+  for (let i = 0; i < Math.round(5 * b.scale); i++) b.blob(b.int(1, W - 2), b.int(1, H - 2), b.int(3, 6), ".", (x, y) => b.get(x, y) === "g");
 }
 
 function winding(b: Builder, tile: BattlemapTerrainCode, width: number) {
@@ -651,14 +689,14 @@ function winding(b: Builder, tile: BattlemapTerrainCode, width: number) {
 }
 
 function addStream(b: Builder, deep: boolean) {
-  let y = b.int(4, 6);
+  let y = b.int(fy(0.33), fy(0.55));
   for (let x = 0; x < W; x++) {
     b.set(x, y, deep ? "w" : "~");
     if (deep) {
       if (b.get(x, y - 1) !== "w") b.set(x, y - 1, "~");
       if (b.get(x, y + 1) !== "w") b.set(x, y + 1, "~");
     } else if (b.chance(0.4)) b.set(x, y + 1, "~");
-    if (b.chance(0.3)) y = Math.max(3, Math.min(7, y + b.pick([-1, 1])));
+    if (b.chance(0.3)) y = Math.max(fy(0.25), Math.min(fy(0.64), y + b.pick([-1, 1])));
   }
 }
 
@@ -670,45 +708,47 @@ function buildForest(b: Builder) {
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (b.get(x, y) === "w" && (b.get(x, y - 1) === "," || b.get(x, y + 1) === ",")) b.set(x, y, ",");
   if (b.has("ledge") || b.has("rocks") || b.chance(0.4)) {
     const left = b.chance(0.5);
-    const cells = b.blob(left ? b.int(1, 3) : b.int(W - 4, W - 2), b.int(2, 7), b.int(5, 8), "^", (x, y) => b.get(x, y) === "g" || b.get(x, y) === ".");
+    const cells = b.blob(left ? b.int(1, 3) : b.int(W - 4, W - 2), b.int(2, fy(0.64)), b.n(5, 8), "^", (x, y) => b.get(x, y) === "g" || b.get(x, y) === ".");
     const edge = cells.find((c) => ["g", "."].includes(b.get(c.x + (left ? 1 : -1), c.y)));
     if (edge) b.set(edge.x + (left ? 1 : -1), edge.y, "=");
   }
   const onGround = (x: number, y: number) => b.get(x, y) === "g" || b.get(x, y) === ".";
-  b.scatter("tree", b.int(12, 17), { x0: 0, y0: 0, x1: W - 1, y1: H - 1 }, 1, {}, onGround);
-  b.scatter("bush", b.int(5, 8), INNER, 0, {}, onGround);
-  b.scatter("rock", b.int(2, 4), INNER, 1, {}, onGround);
-  b.scatter("log", b.int(1, 2), INNER, 1, { orient: b.chance(0.5) ? 0 : 1 }, onGround);
+  b.scatter("tree", b.n(12, 17), { x0: 0, y0: 0, x1: W - 1, y1: H - 1 }, 1, {}, onGround);
+  b.scatter("bush", b.n(5, 8), inner(), 0, {}, onGround);
+  b.scatter("rock", b.n(2, 4), inner(), 1, {}, onGround);
+  b.scatter("log", b.n(1, 2), inner(), 1, { orient: b.chance(0.5) ? 0 : 1 }, onGround);
   if (b.has("campfire")) b.scatter("campfire", 1, { x0: 4, y0: 4, x1: W - 5, y1: H - 5 }, 2);
-  if (b.has("carts")) b.scatter("cart", 1, INNER, 2, { orient: 1 }, (x, y) => b.get(x, y) === ",");
+  if (b.has("carts")) b.scatter("cart", 1, inner(), 2, { orient: 1 }, (x, y) => b.get(x, y) === ",");
 }
 
 function buildCamp(b: Builder) {
   forestFloor(b);
   const cx = Math.floor(W / 2) + b.int(-1, 0);
   const cy = Math.floor(H / 2) + b.int(-1, 0);
-  for (let y = cy - 3; y <= cy + 3; y++) for (let x = cx - 4; x <= cx + 4; x++) if (Math.hypot(x - cx, (y - cy) * 1.3) < 4.2) b.set(x, y, ".");
+  const R = 4.2 * Math.sqrt(b.scale);
+  for (let y = cy - Math.ceil(R); y <= cy + Math.ceil(R); y++)
+    for (let x = cx - Math.ceil(R); x <= cx + Math.ceil(R); x++) if (Math.hypot(x - cx, (y - cy) * 1.3) < R) b.set(x, y, ".");
   b.add("campfire", cx, cy);
   for (let a = 0; a < 4; a++) {
     const ang = (a / 4) * Math.PI * 2 + b.rng();
     b.add("log", Math.round(cx + Math.cos(ang) * 2), Math.round(cy + Math.sin(ang) * 1.6), { orient: Math.abs(Math.cos(ang)) > 0.6 ? 1 : 0 });
   }
-  const tents = b.int(3, 5);
+  const tents = b.n(3, 5);
   for (let i = 0; i < tents; i++) {
     const ang = (i / tents) * Math.PI * 2 + b.rng() * 0.5;
-    b.add("tent", Math.round(cx + Math.cos(ang) * 4.5), Math.round(cy + Math.sin(ang) * 3.4));
+    b.add("tent", Math.round(cx + Math.cos(ang) * R * 1.07), Math.round(cy + Math.sin(ang) * R * 0.81));
   }
-  b.scatter("crate", b.int(1, 3), INNER, 1);
-  b.scatter("barrel", b.int(1, 2), INNER, 1);
-  if (b.has("carts") || b.chance(0.6)) b.scatter("cart", 1, INNER, 2, { orient: 0 });
-  const outside = (x: number, y: number) => Math.hypot(x - cx, (y - cy) * 1.3) > 5.5;
-  b.scatter("tree", b.int(8, 12), { x0: 0, y0: 0, x1: W - 1, y1: H - 1 }, 1, {}, outside);
-  b.scatter("bush", b.int(3, 6), INNER, 0, {}, outside);
+  b.scatter("crate", b.n(1, 3), inner(), 1);
+  b.scatter("barrel", b.n(1, 2), inner(), 1);
+  if (b.has("carts") || b.chance(0.6)) b.scatter("cart", 1, inner(), 2, { orient: 0 });
+  const outside = (x: number, y: number) => Math.hypot(x - cx, (y - cy) * 1.3) > R + 1.3;
+  b.scatter("tree", b.n(8, 12), { x0: 0, y0: 0, x1: W - 1, y1: H - 1 }, 1, {}, outside);
+  b.scatter("bush", b.n(3, 6), inner(), 0, {}, outside);
 }
 
 function buildBridge(b: Builder) {
   forestFloor(b);
-  const ry = b.int(4, 5);
+  const ry = b.int(fy(0.33), fy(0.42));
   b.rect(0, ry, W - 1, ry + 1, "w");
   b.rect(0, ry - 1, W - 1, ry - 1, "~");
   b.rect(0, ry + 2, W - 1, ry + 2, "~");
@@ -730,9 +770,9 @@ function buildBridge(b: Builder) {
     b.set(sx, ry + 1, "~");
   }
   const dry = (x: number, y: number) => b.get(x, y) === "g" || b.get(x, y) === ".";
-  b.scatter("tree", b.int(7, 10), { x0: 0, y0: 0, x1: W - 1, y1: H - 1 }, 1, {}, dry);
-  b.scatter("rock", b.int(3, 5), INNER, 1, {}, dry);
-  b.scatter("bush", b.int(3, 5), INNER, 0, {}, dry);
+  b.scatter("tree", b.n(7, 10), { x0: 0, y0: 0, x1: W - 1, y1: H - 1 }, 1, {}, dry);
+  b.scatter("rock", b.n(3, 5), inner(), 1, {}, dry);
+  b.scatter("bush", b.n(3, 5), inner(), 0, {}, dry);
   b.scatter("cart", 1, { x0: bx - 3, y0: ry + 4, x1: bx + 4, y1: H - 2 }, 1, { orient: 1 }, dry);
   b.scatter("crate", b.int(1, 2), { x0: bx - 3, y0: 0, x1: bx + 4, y1: ry - 3 }, 1, {}, dry);
 }
@@ -862,6 +902,31 @@ export interface GenerateMapOptions {
   legacyPropTypes?: BattlemapPropType[];
   memory?: BattlemapMemory | null;
   title?: string;
+  /** Forces a size; otherwise it comes from the place and the number of combatants. */
+  size?: MapSize;
+  /** Everyone in the fight (player, allies and enemies): crowds need room. */
+  combatantCount?: number;
+}
+
+const SIZE_ORDER: MapSize[] = ["small", "medium", "large", "huge"];
+
+/** How big the battlefield is: a cell is small, a temple courtyard large, a battlefield huge. */
+export function chooseMapSize(opts: Pick<GenerateMapOptions, "locationName" | "biome" | "features" | "area" | "combatantCount">): MapSize {
+  const text = ` ${opts.locationName} ${opts.area || ""} ${(opts.features || []).join(" ")} `.toLowerCase();
+  let size: MapSize =
+    opts.biome === "forest" || opts.biome === "camp" || opts.biome === "bridge" ? "large" : "medium";
+  if (/enorme|inmens|vast|gigant|colosal|campo de batalla|ej[eé]rcito|fortaleza|ciudadela|coliseo|anfiteatro/.test(text)) size = "huge";
+  else if (/patio|plaza|sal[oó]n|nave |gran |grande|templo|catedral|explanada|claro|campamento|mercado|puerto|muelle|caverna|ruinas|cementerio|bosque|jard[ií]n|establo|granero|cuartel/.test(text)) size = "large";
+  else if (/habitaci[oó]n|cuarto|celda|pasillo|callej[oó]n|choza|caba[nñ]a|despacho|bodega|t[uú]nel|alcoba|camarote/.test(text)) size = "small";
+  // Crowds need room to move
+  const n = opts.combatantCount ?? 0;
+  const atLeast = (min: MapSize) => {
+    if (SIZE_ORDER.indexOf(size) < SIZE_ORDER.indexOf(min)) size = min;
+  };
+  if (n >= 12) atLeast("huge");
+  else if (n >= 7) atLeast("large");
+  else if (n >= 5) atLeast("medium");
+  return size;
 }
 
 function transform(b: Builder, mirrorX: boolean, mirrorY: boolean, spawns: { player: Coord[]; enemy: Coord[] }) {
@@ -882,7 +947,12 @@ function transform(b: Builder, mirrorX: boolean, mirrorY: boolean, spawns: { pla
 export function generateTacticalMap(opts: GenerateMapOptions): BattlemapState {
   const mapKey = buildMapKey(opts.locationName, opts.biome, opts.area);
   const flags = parseMapFeatures(opts.features, `${opts.locationName} ${opts.area || ""}`, opts.legacyPropTypes);
-  const baseSeed = hashString(mapKey);
+  const size = opts.size ?? chooseMapSize(opts);
+  W = MAP_SIZES[size].w;
+  H = MAP_SIZES[size].h;
+  // Same place and same size: same map
+  const baseSeed = hashString(size === "medium" ? mapKey : `${mapKey}|${size}`);
+  const enemySpawnCount = Math.round(8 * ((W * H) / (BASE_W * BASE_H)));
 
   let best: { b: Builder; spawns: { player: Coord[]; enemy: Coord[] }; seed: number } | null = null;
 
@@ -894,7 +964,7 @@ export function generateTacticalMap(opts: GenerateMapOptions): BattlemapState {
 
     let state = asState(b, opts.biome);
     const player = pickSpawns(state, "south", 6);
-    const enemy = pickSpawns(state, "north", 8);
+    const enemy = pickSpawns(state, "north", enemySpawnCount);
     if (player.length < 2 || enemy.length < 2) continue;
 
     // Every enemy spawn must be reachable on foot from the player's start
@@ -935,9 +1005,9 @@ export function generateTacticalMap(opts: GenerateMapOptions): BattlemapState {
     // Extremely unlikely: fall back to an open room so combat can always start
     const b = new Builder(mulberry32(baseSeed), flags, "#");
     walledRoom(b);
-    b.scatter(COVER_PROP[opts.biome], 6, INNER, 2);
+    b.scatter(COVER_PROP[opts.biome], 6, inner(), 2);
     const state = asState(b, opts.biome);
-    best = { b, spawns: { player: pickSpawns(state, "south", 6), enemy: pickSpawns(state, "north", 8) }, seed: baseSeed };
+    best = { b, spawns: { player: pickSpawns(state, "south", 6), enemy: pickSpawns(state, "north", enemySpawnCount) }, seed: baseSeed };
   }
 
   const { b, spawns, seed } = best;
@@ -961,6 +1031,8 @@ export function generateTacticalMap(opts: GenerateMapOptions): BattlemapState {
     mapKey,
     seed,
     areaName: areaLabel || undefined,
+    features: opts.features?.length ? [...opts.features] : undefined,
+    mapSize: size,
     basePropIds,
     spawns,
   };

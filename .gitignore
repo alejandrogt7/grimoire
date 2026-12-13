@@ -9,3 +9,6 @@ data/
 *.db-shm
 *.db-wal
 *.tsbuildinfo
+
+# Local Claude Code config (dev server launcher)
+.claude/

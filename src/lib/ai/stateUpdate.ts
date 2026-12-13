@@ -1,3 +1,4 @@
+import { buildEnemyStatBlock } from "../bestiary";
 import {
   EMPTY_COMBAT,
   getBattlemapMemory,
@@ -11,7 +12,7 @@ import {
   upsertQuest,
 } from "@/lib/db";
 import { applyCharacterPatch, formatMod, randomDie } from "@/lib/rules";
-import { computeEnemyMorale, normalizeEconomy, startCombatEncounter } from "@/lib/combatEngine";
+import { computeEnemyMorale, expandEnemyGroups, normalizeEconomy, startCombatEncounter } from "@/lib/combatEngine";
 import { isStructuredWorldTime, simulateWorldTick } from "@/lib/simulation";
 import { CampaignBundle, CombatState, ConditionKey } from "@/types/game";
 import { RefereeOutput } from "./refereeSchema";
@@ -121,7 +122,7 @@ export function applyRefereeStateUpdate(
       enemies:
         update.spawnEnemies && update.spawnEnemies.length > 0
           ? update.spawnEnemies
-          : [{ name: "Enemigo", maxHp: 16, ac: 13, zone: "melee", attackBonus: 3, damageDice: "1d6+1" }],
+          : [{ name: "Enemigo", maxHp: 16, ac: 13, zone: "near", attackBonus: 3, damageDice: "1d6+1" }],
     });
     combatState = started.combat;
     character = started.character;
@@ -141,7 +142,7 @@ export function applyRefereeStateUpdate(
     }
 
     if (update.spawnEnemies?.length) {
-      for (const e of update.spawnEnemies) {
+      for (const e of expandEnemyGroups(update.spawnEnemies)) {
         if (
           combatState.combatants.some(
             (c) => c.kind === "enemy" && c.name.toLowerCase() === e.name.toLowerCase()
@@ -162,6 +163,8 @@ export function applyRefereeStateUpdate(
           attackBonus: e.attackBonus,
           damageDice: e.damageDice,
           notes: e.notes,
+          anchor: e.near,
+          statBlock: buildEnemyStatBlock(e, e),
         });
         stateChanges.push(`Nuevo enemigo: ${e.name}`);
       }

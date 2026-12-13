@@ -153,6 +153,15 @@ export const RefereeResponseSchema = z.object({
             attackBonus: z.number().int().default(3),
             damageDice: z.string().default("1d6+1"),
             notes: z.string().optional(),
+            /** Identical enemies as one entry: "Cultista" x6 becomes Cultista 1…6. */
+            count: z.number().int().min(1).max(30).optional(),
+            /** Where they stand, in the words of the scene: "altar", "escalinata", "barra". */
+            near: z.string().optional(),
+            /** What they carry and wear, as the scene describes it: "daga ceremonial", "túnica roja". */
+            equipment: z.array(z.string()).optional(),
+            /** Special qualities: "Resistente al fuego", "Regeneración: recupera 10 PG por turno". */
+            traits: z.array(z.string()).optional(),
+            creatureType: z.string().optional(),
           })
         )
         .optional(),
@@ -365,6 +374,11 @@ export function parseRefereeLenient(rawText: string): RefereeOutput | null {
           attackBonus: typeof u.attackBonus === "number" ? Math.round(u.attackBonus) : 3,
           damageDice: typeof u.damageDice === "string" ? u.damageDice : "1d6+1",
           notes: typeof u.notes === "string" ? u.notes : undefined,
+          count: typeof u.count === "number" ? Math.max(1, Math.min(30, Math.round(u.count))) : undefined,
+          near: typeof u.near === "string" && u.near.trim() ? u.near.trim() : undefined,
+          equipment: Array.isArray(u.equipment) ? u.equipment.filter((x): x is string => typeof x === "string").slice(0, 8) : undefined,
+          traits: Array.isArray(u.traits) ? u.traits.filter((x): x is string => typeof x === "string").slice(0, 6) : undefined,
+          creatureType: typeof u.creatureType === "string" ? u.creatureType : undefined,
         }));
       return valid.length ? valid : undefined;
     };

@@ -1,3 +1,4 @@
+import { buildEnemyStatBlock } from "./bestiary";
 import {
   ActionEconomy,
   BattlemapBiome,
@@ -189,6 +190,28 @@ export interface CombatActionResult {
   events: string[];
   combatEnded: boolean;
   xpAwarded?: number;
+  /** The attack hit: the player must now throw the damage dice (combat.pendingDamage). */
+  awaitingDamage?: boolean;
+}
+
+/**
+ * "Cultista" x6 → Cultista 1…6. Names stay unique so the DM can address each one.
+ */
+export function expandEnemyGroups<T extends { name: string; count?: number }>(list: T[]): T[] {
+  const out: T[] = [];
+  const used = new Set<string>();
+  for (const e of list) {
+    const n = Math.max(1, Math.min(30, e.count ?? 1));
+    const base = e.name.trim();
+    for (let i = 0; i < n; i++) {
+      let name = n > 1 && !/\d+$/.test(base) ? `${base} ${i + 1}` : base;
+      let k = 2;
+      while (used.has(name.toLowerCase())) name = `${base} ${k++}`;
+      used.add(name.toLowerCase());
+      out.push({ ...e, name, count: undefined });
+    }
+  }
+  return out;
 }
 
 /**
@@ -232,6 +255,11 @@ export function startCombatEncounter(params: {
     attackBonus?: number;
     damageDice?: string;
     notes?: string;
+    count?: number;
+    near?: string;
+    equipment?: string[];
+    traits?: string[];
+    creatureType?: string;
   }>;
 }): {
   combat: CombatState;
@@ -297,7 +325,7 @@ export function startCombatEncounter(params: {
       };
     });
 
-  const enemyUnits: Combatant[] = params.enemies.map((e) => {
+  const enemyUnits: Combatant[] = expandEnemyGroups(params.enemies).map((e) => {
     const npcStats = resolveEnemyStatblockFromNpc(e.name, params.npcs);
     const maxHp = npcStats?.maxHp ?? e.maxHp;
     const unit: Combatant = {
@@ -315,8 +343,10 @@ export function startCombatEncounter(params: {
       attackBonus: npcStats?.attackBonus ?? e.attackBonus ?? 3,
       damageDice: npcStats?.damageDice ?? e.damageDice ?? "1d6+1",
       notes: e.notes,
+      anchor: e.near,
       surprised: params.surprisedSide === "enemies" || undefined,
     };
+    unit.statBlock = buildEnemyStatBlock(unit, e);
     unit.morale = computeEnemyMorale(unit);
     return unit;
   });
@@ -340,7 +370,12 @@ export function startCombatEncounter(params: {
     params.locationName,
     params.battlemapBiome,
     params.battlemapProps,
-    { features: params.battlemapFeatures, area: params.battlemapArea, memory: params.mapMemory }
+    {
+      features: params.battlemapFeatures,
+      area: params.battlemapArea,
+      memory: params.mapMemory,
+      combatantCount: combatants.length,
+    }
   );
 
   let combat: CombatState = ensureBattlemapAndPositions(
@@ -654,6 +689,8 @@ export function executePlayerWeaponAttack(params: {
   targetId?: string;
   reckless?: boolean;
   clientRawRolls?: number[];
+  /** Legacy one-step resolution (tests, AI-driven attacks): damage rolled by the server. */
+  serverRollsDamage?: boolean;
 }): CombatActionResult {
   const { combat, character } = params;
   if (!isPlayerTurnActive(combat)) {
@@ -823,7 +860,42 @@ export function executePlayerWeaponAttack(params: {
     d20.critical === "nat20" || (d20.critical !== "nat1" && total >= targetAc);
 
   let damageRoll: RollResult["damageRoll"] = undefined;
-  if (hit) {
+  let awaitingDamage = false;
+  if (hit && !params.serverRollsDamage) {
+    // Two-step 5e attack: the player throws the damage dice next.
+    const baseDice = weapon?.damageDice || "1d4";
+    const dmgMod = abilityModifier(workingChar.abilities[attackAbility]) + (player.raging && !ranged ? 2 : 0);
+    const crit = d20.critical === "nat20";
+    const isRogue = /p[ií]caro/i.test(workingChar.className);
+    const allyNear = workingCombat.combatants.some(
+      (c) =>
+        c.kind === "companion" &&
+        c.currentHp > 0 &&
+        (hasGrid && typeof c.x === "number" && typeof c.y === "number"
+          ? tileDistanceFt({ x: c.x, y: c.y }, { x: target.x!, y: target.y! }) <= 5
+          : c.zone === target.zone)
+    );
+    const sneak = isRogue && (autoAdv.mode === "advantage" || allyNear) && autoAdv.mode !== "disadvantage";
+    workingCombat.pendingDamage = {
+      id: crypto.randomUUID(),
+      source: "weapon",
+      sourceName: weaponName,
+      targetId: target.id,
+      targetName: target.name,
+      dice: (crit ? doubleDice(baseDice) : baseDice).replace(/[+-]\d+$/, ""),
+      modifier: dmgMod + (Number((baseDice.match(/([+-]\d+)$/) || [])[1]) || 0),
+      extraDice: sneak ? (crit ? "2d6" : "1d6") : undefined,
+      extraLabel: sneak ? "Ataque Furtivo" : undefined,
+      damageType: weapon?.damageType || "físico",
+      critical: crit,
+      attackTotal: total,
+      targetAc,
+    };
+    awaitingDamage = true;
+    events.push(
+      `⚔️ ${weaponName} contra ${target.name} (${total} vs CA ${targetAc}): ${crit ? "¡CRÍTICO! " : ""}¡impactas! Tira el daño.`
+    );
+  } else if (hit) {
     const baseDice = weapon?.damageDice || "1d4";
     const dmgMod = abilityModifier(workingChar.abilities[attackAbility]) + (player.raging && !ranged ? 2 : 0);
     const expr = d20.critical === "nat20" ? doubleDice(baseDice) : baseDice;
@@ -914,7 +986,87 @@ export function executePlayerWeaponAttack(params: {
     events,
     combatEnded,
     xpAwarded,
+    awaitingDamage,
   };
+}
+
+/**
+ * Second step of an attack that hit: applies the damage dice the player threw.
+ * Without client dice (cancelled tray, or another action came first) the server rolls them.
+ */
+export function executePlayerDamageRoll(params: {
+  combat: CombatState;
+  character: Character;
+  clientRawRolls?: number[];
+}): CombatActionResult {
+  const pending = params.combat.pendingDamage;
+  if (!pending) {
+    return { ok: false, error: "No hay ningún daño pendiente de tirar.", combat: params.combat, character: params.character, events: [], combatEnded: false };
+  }
+  const workingCombat: CombatState = structuredClone(params.combat);
+  let workingChar = params.character;
+  delete workingCombat.pendingDamage;
+  const target = workingCombat.combatants.find((c) => c.id === pending.targetId);
+  if (!target || target.currentHp <= 0) {
+    return { ok: true, combat: workingCombat, character: workingChar, events: [], combatEnded: false };
+  }
+
+  const main = rollFormula(`${pending.dice}${pending.modifier ? formatMod(pending.modifier) : ""}`, params.clientRawRolls);
+  let total = Math.max(1, main.total);
+  const rawRolls = [...main.rawRolls];
+  let extraText = "";
+  if (pending.extraDice) {
+    const mainSides = pending.dice.match(/d(\d+)/)?.[1];
+    const extraSides = pending.extraDice.match(/d(\d+)/)?.[1];
+    // Same die type: the player threw them together with the main dice
+    const extra = rollFormula(
+      pending.extraDice,
+      mainSides === extraSides ? params.clientRawRolls?.slice(main.rawRolls.length) : undefined
+    );
+    total += extra.total;
+    if (mainSides === extraSides) rawRolls.push(...extra.rawRolls);
+    extraText = ` + ${pending.extraDice} ${pending.extraLabel || "extra"}`;
+  }
+
+  target.currentHp = Math.max(0, target.currentHp - total);
+  target.morale = computeEnemyMorale(target);
+  const events = [
+    `${pending.source === "spell" ? "✨" : "🩸"} ${pending.sourceName} → ${target.name}: ${pending.critical ? "¡CRÍTICO! " : ""}${total} de daño ${pending.damageType}${target.currentHp === 0 ? " — ¡ABATIDO!" : ` (${target.currentHp}/${target.maxHp} PG)`}`,
+  ];
+
+  const rollResult: RollResult = {
+    rollId: crypto.randomUUID(),
+    label: `Daño: ${pending.sourceName} → ${target.name}`,
+    diceFormula: `${main.normalized}${extraText}`,
+    rawRolls,
+    chosenRoll: rawRolls.reduce((a, b) => a + b, 0),
+    modifier: main.modifier,
+    total,
+    success: true,
+    critical: pending.critical ? "nat20" : null,
+    advantage: "normal",
+    damageRoll: {
+      formula: `${main.normalized}${extraText}`,
+      total,
+      damageType: pending.damageType,
+      sneakAttackAdded: pending.extraLabel === "Ataque Furtivo" || undefined,
+    },
+    reason: `Impacto (${pending.attackTotal} vs CA ${pending.targetAc})`,
+  };
+
+  const remaining = workingCombat.combatants.filter((c) => c.kind === "enemy" && c.currentHp > 0);
+  let combatEnded = false;
+  let xpAwarded = 0;
+  if (remaining.length === 0) {
+    combatEnded = true;
+    xpAwarded = workingCombat.combatants.filter((c) => c.kind === "enemy").length * 75;
+    workingChar = applyCharacterPatch(workingChar, { xpDelta: xpAwarded }).character;
+    workingCombat.active = false;
+    workingCombat.phase = "ended";
+    events.push(`🏆 ¡Victoria! Todos los enemigos han caído (+${xpAwarded} PX).`);
+  }
+  workingCombat.recentEvents = [...(workingCombat.recentEvents || []), ...events].slice(-8);
+  return { ok: true, combat: workingCombat, character: workingChar, rollResult, events, combatEnded, xpAwarded };
 }
 
 /**
@@ -1531,6 +1683,7 @@ export function executePlayerCastSpell(params: {
   targetY: number;
   targetId?: string;
   clientRawRolls?: number[];
+  serverRollsDamage?: boolean;
 }): CombatActionResult {
   const { combat, character, spellId, targetX, targetY, targetId, clientRawRolls } = params;
   if (!isPlayerTurnActive(combat)) {
@@ -1573,6 +1726,16 @@ export function executePlayerCastSpell(params: {
   }
 
   const meta = inferSpellTacticalMeta(spell);
+  if (meta.narrativeOnly) {
+    return {
+      ok: false,
+      error: `${spell.name} no hace daño en el tablero: descríbelo en el chat ("Lanzo ${spell.name}…") y el DM aplicará su efecto.`,
+      combat,
+      character,
+      events: [],
+      combatEnded: false,
+    };
+  }
   const spellAbility = nextChar.spellcastingAbility || (nextChar.abilities.int >= nextChar.abilities.wis && nextChar.abilities.int >= nextChar.abilities.cha ? "int" : nextChar.abilities.wis >= nextChar.abilities.cha ? "wis" : "cha");
   const spellMod = abilityModifier(nextChar.abilities[spellAbility]);
   const prof = proficiencyBonus(nextChar.level);
@@ -1599,6 +1762,7 @@ export function executePlayerCastSpell(params: {
 
   const events: string[] = [];
   let rollResult: RollResult | undefined;
+  let awaitingDamage = false;
 
   const diceFormula = spell.damageDice || (spell.level === 0 ? "1d10" : `${spell.level + 1}d6`);
 
@@ -1647,12 +1811,54 @@ export function executePlayerCastSpell(params: {
       };
     }
 
+    if (meta.autoHit) {
+      // Magic Missile never misses: the thrown dice are the damage
+      const dmg = rollFormula(diceFormula, clientRawRolls);
+      const totalDmg = Math.max(1, dmg.total);
+      target.currentHp = Math.max(0, target.currentHp - totalDmg);
+      target.morale = computeEnemyMorale(target);
+      events.push(`✨ ${spell.name} → ${target.name}: impacta sin fallar, -${totalDmg} PG (${target.currentHp}/${target.maxHp}).`);
+      if (target.currentHp === 0) events.push(`💀 ¡${target.name} cae derrotado por ${spell.name}!`);
+      rollResult = {
+        rollId: crypto.randomUUID(),
+        label: `${spell.name} → ${target.name}`,
+        diceFormula: dmg.normalized,
+        rawRolls: dmg.rawRolls,
+        chosenRoll: dmg.rawRolls.reduce((a, b) => a + b, 0),
+        modifier: dmg.modifier,
+        total: totalDmg,
+        success: true,
+        critical: null,
+        advantage: "normal",
+        damageRoll: { formula: dmg.normalized, total: totalDmg, damageType: "fuerza" },
+        reason: "Impacto automático",
+      };
+    } else {
     const d20 = rollD20("normal", clientRawRolls);
     const total = d20.chosen + spellAttackBonus;
     const hit = d20.critical === "nat20" || (d20.critical !== "nat1" && total >= target.ac);
     let damageRoll: RollResult["damageRoll"] = undefined;
 
-    if (hit) {
+    if (hit && !params.serverRollsDamage) {
+      const crit = d20.critical === "nat20";
+      nextCombat.pendingDamage = {
+        id: crypto.randomUUID(),
+        source: "spell",
+        sourceName: spell.name,
+        targetId: target.id,
+        targetName: target.name,
+        dice: (crit ? doubleDice(diceFormula) : diceFormula).replace(/[+-]\d+$/, ""),
+        modifier: Number((diceFormula.match(/([+-]\d+)$/) || [])[1]) || 0,
+        damageType: "mágico",
+        critical: crit,
+        attackTotal: total,
+        targetAc: target.ac,
+      };
+      awaitingDamage = true;
+      events.push(
+        `✨ ${spell.name} → ${target.name} (${total} vs CA ${target.ac}): ${crit ? "¡CRÍTICO! " : ""}¡impacta! Tira el daño.`
+      );
+    } else if (hit) {
       const expr = d20.critical === "nat20" ? doubleDice(diceFormula) : diceFormula;
       const dmg = rollFormula(expr);
       const totalDmg = Math.max(1, dmg.total);
@@ -1688,6 +1894,7 @@ export function executePlayerCastSpell(params: {
       damageRoll,
       reason: `Ataque de conjuro (${spell.school})`,
     };
+    }
   } else {
     // AoE Spell (Sphere / Cone / Line) -> roll spell damage once, each enemy inside makes a Saving Throw!
     const affectedTiles = map
@@ -1714,9 +1921,35 @@ export function executePlayerCastSpell(params: {
         tileSet.has(`${c.x},${c.y}`)
     );
 
-    const dmgRoll = rollFormula(diceFormula, clientRawRolls);
-    const fullDmg = Math.max(1, dmgRoll.total);
+    if (meta.controlCondition) {
+      // Control area (Grease, Web): each creature inside saves or suffers the condition, no damage
+      const condName = meta.controlCondition === "prone" ? "derribado" : "apresado";
+      rollResult = {
+        rollId: crypto.randomUUID(),
+        label: `${spell.name} (Área · CD ${spellSaveDc})`,
+        diceFormula: "—",
+        rawRolls: [],
+        chosenRoll: 0,
+        modifier: 0,
+        total: victims.length,
+        critical: null,
+        advantage: "normal",
+        reason: `Conjuro de control (${victims.length} objetivos, Salvación CD ${spellSaveDc})`,
+      };
+      if (victims.length === 0) events.push(`✨ Lanzas ${spell.name} sobre el área (ningún enemigo dentro).`);
+      for (const v of victims) {
+        const saveRoll = randomDie(20) + 1;
+        const saved = saveRoll >= spellSaveDc;
+        if (!saved && !v.conditions.includes(meta.controlCondition)) v.conditions.push(meta.controlCondition);
+        events.push(
+          `🕸️ ${spell.name} sobre ${v.name}: Salvación ${saveRoll} vs CD ${spellSaveDc} → ${saved ? "se libra" : `¡${condName}!`}`
+        );
+      }
+    }
+    const dmgRoll = meta.controlCondition ? null : rollFormula(diceFormula, clientRawRolls);
+    const fullDmg = dmgRoll ? Math.max(1, dmgRoll.total) : 0;
 
+    if (dmgRoll) {
     rollResult = {
       rollId: crypto.randomUUID(),
       label: `${spell.name} (Área · CD ${spellSaveDc})`,
@@ -1733,6 +1966,7 @@ export function executePlayerCastSpell(params: {
     if (victims.length === 0) {
       events.push(`✨ Lanzas ${spell.name} sobre el área (ningún enemigo dentro de la zona).`);
     } else {
+      // (damage per victim)
       for (const v of victims) {
         const saveRoll = randomDie(20) + 1;
         const saved = saveRoll >= spellSaveDc;
@@ -1746,6 +1980,8 @@ export function executePlayerCastSpell(params: {
           events.push(`💀 ¡${v.name} cae calcinado/derrotado!`);
         }
       }
+    }
+
     }
 
     // BG3 Synergy: Paint fire/grease surfaces on affected walkable tiles!
@@ -1777,7 +2013,7 @@ export function executePlayerCastSpell(params: {
   }
 
   nextCombat.recentEvents = [...(nextCombat.recentEvents || []), ...events].slice(-8);
-  return { ok: true, combat: nextCombat, character: nextChar, rollResult, events, combatEnded, xpAwarded };
+  return { ok: true, combat: nextCombat, character: nextChar, rollResult, events, combatEnded, xpAwarded, awaitingDamage };
 }
 
 /**

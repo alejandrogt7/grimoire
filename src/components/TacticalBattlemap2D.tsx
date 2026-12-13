@@ -1,5 +1,6 @@
 "use client";
 
+import { EnemyStatCard } from "./EnemyStatCard";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -973,9 +974,10 @@ export function TacticalBattlemap2D({
     const ch = container.clientHeight || 560;
     const mapW = battlemap.cols * TILE_PX;
     const mapH = battlemap.rows * TILE_PX;
-    const zoom = Math.min((cw - 48) / mapW, (ch - 64) / mapH, 1.35);
+    // Big battlefields (up to 30×21) fit whole; the wheel zooms in from there
+    const zoom = Math.max(0.3, Math.min((cw - 48) / mapW, (ch - 64) / mapH, 1.35));
     cameraRef.current = {
-      zoom: Math.max(0.55, zoom),
+      zoom,
       panX: (cw - mapW * zoom) / 2,
       panY: (ch - mapH * zoom) / 2 + 10,
       initialized: true,
@@ -1649,7 +1651,7 @@ export function TacticalBattlemap2D({
     const sy = e.clientY - rect.top;
     const cam = cameraRef.current;
     const factor = e.deltaY < 0 ? 1.12 : 0.89;
-    const nextZoom = Math.min(2.2, Math.max(0.5, cam.zoom * factor));
+    const nextZoom = Math.min(2.2, Math.max(0.3, cam.zoom * factor));
     const scaleRatio = nextZoom / cam.zoom;
     cam.panX = sx - (sx - cam.panX) * scaleRatio;
     cam.panY = sy - (sy - cam.panY) * scaleRatio;
@@ -2066,6 +2068,17 @@ export function TacticalBattlemap2D({
               </button>
             ))}
           </div>
+        </div>
+      )}
+
+      {/* Examine sheet of the hovered creature (top-right, over the board) */}
+      {hoveredUnit && hoveredUnit.kind !== "player" && (
+        <div
+          className={`pointer-events-none absolute right-3 top-14 z-20 max-h-[calc(100%-7rem)] w-[300px] overflow-y-auto rounded-xl border bg-[#120f14]/95 p-3 text-xs text-stone-200 shadow-[0_14px_38px_rgba(0,0,0,0.85)] backdrop-blur-md ${
+            hoveredUnit.kind === "enemy" ? "border-rose-400/40" : "border-emerald-400/40"
+          }`}
+        >
+          <EnemyStatCard unit={hoveredUnit} distanceFt={hoveredDistFt} />
         </div>
       )}
 

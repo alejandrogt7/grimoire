@@ -723,6 +723,9 @@ export function Dice3DCanvas({
     // ─── BUILD DICE BODIES (STATIC RESTING INITIALLY) ─────────────────────────
     const count = pool.length;
     const spacing = count > 2 ? 1.85 : 2.1;
+    // Big damage pools (Fireball 8d6) sit in rows of up to five so they fit inside the tray
+    const rows = count > 5 ? Math.ceil(count / 5) : 1;
+    const perRow = Math.ceil(count / rows);
 
     interface PhysicsDie {
       built: BuiltDie;
@@ -732,8 +735,18 @@ export function Dice3DCanvas({
 
     const diceList: PhysicsDie[] = pool.map((spec, idx) => {
       const built = buildPhysicsDie(spec);
-      const x = (idx - (count - 1) / 2) * spacing;
-      const z = count > 3 ? (idx % 2 === 0 ? -0.85 : 0.85) : 0;
+      const row = Math.floor(idx / perRow);
+      const col = idx % perRow;
+      const inRow = Math.min(perRow, count - row * perRow);
+      const x = (col - (inRow - 1) / 2) * spacing;
+      const z =
+        rows > 1
+          ? (row - (rows - 1) / 2) * 1.7
+          : count > 3
+            ? idx % 2 === 0
+              ? -0.85
+              : 0.85
+            : 0;
 
       const body = new CANNON.Body({
         mass: 1.4,

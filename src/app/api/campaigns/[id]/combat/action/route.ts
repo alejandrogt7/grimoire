@@ -37,7 +37,8 @@ export async function POST(
         | "set_map_biome"
         | "set_map_floor"
         | "toggle_prop"
-        | "toggle_surface";
+        | "toggle_surface"
+        | "roll_damage";
       targetId?: string;
       combatantId?: string;
       spellId?: string;

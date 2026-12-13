@@ -7,6 +7,7 @@ import {
   executePlayerCombatMove,
   executePlayerGridMove,
   executePlayerMove,
+  executePlayerDamageRoll,
   executePlayerWeaponAttack,
   FRESH_ECONOMY,
   isPlayerTurnActive,
@@ -281,4 +282,60 @@ test("5ft Tactical Battlemap enforces exact movement feet, pathfinding, weapon r
   });
   assert.equal(closeAtk.ok, true);
   assert.ok(closeAtk.rollResult);
+});
+
+test("weapon attacks are two-step: the hit waits for the damage dice the player throws", () => {
+  const rogue = makeRogue();
+  const combat: CombatState = {
+    active: true,
+    phase: "player_turn",
+    round: 1,
+    turnIndex: 0,
+    combatants: [
+      { id: rogue.id, name: rogue.name, kind: "player", initiative: 20, maxHp: rogue.maxHp, currentHp: rogue.currentHp, ac: rogue.ac, zone: "melee", conditions: [] },
+      makeEnemy(),
+    ],
+    actionEconomy: { ...FRESH_ECONOMY },
+  };
+
+  // Natural 20: hits, nothing applied yet, the rapier dice are doubled for the player to throw
+  const attack = executePlayerWeaponAttack({ combat, character: rogue, targetId: "e1", clientRawRolls: [20] });
+  assert.equal(attack.ok, true);
+  assert.equal(attack.awaitingDamage, true);
+  assert.equal(attack.rollResult?.success, true);
+  assert.equal(attack.rollResult?.damageRoll, undefined);
+  assert.equal(attack.combat.combatants.find((c) => c.id === "e1")?.currentHp, 30);
+  assert.equal(attack.combat.pendingDamage?.dice, "2d8");
+  assert.equal(attack.combat.pendingDamage?.modifier, 3);
+  assert.equal(attack.combat.pendingDamage?.critical, true);
+
+  // The player throws 8 and 8: 8 + 8 + 3 (DEX) = 19
+  const damage = executePlayerDamageRoll({ combat: attack.combat, character: attack.character, clientRawRolls: [8, 8] });
+  assert.equal(damage.ok, true);
+  assert.equal(damage.rollResult?.total, 19);
+  assert.deepEqual(damage.rollResult?.rawRolls, [8, 8]);
+  assert.equal(damage.combat.combatants.find((c) => c.id === "e1")?.currentHp, 11);
+  assert.equal(damage.combat.pendingDamage, undefined);
+
+  // Nothing pending any more
+  assert.equal(executePlayerDamageRoll({ combat: damage.combat, character: damage.character }).ok, false);
+});
+
+test("a miss never asks for damage", () => {
+  const rogue = makeRogue();
+  const combat: CombatState = {
+    active: true,
+    phase: "player_turn",
+    round: 1,
+    turnIndex: 0,
+    combatants: [
+      { id: rogue.id, name: rogue.name, kind: "player", initiative: 20, maxHp: rogue.maxHp, currentHp: rogue.currentHp, ac: rogue.ac, zone: "melee", conditions: [] },
+      makeEnemy(),
+    ],
+    actionEconomy: { ...FRESH_ECONOMY },
+  };
+  const attack = executePlayerWeaponAttack({ combat, character: rogue, targetId: "e1", clientRawRolls: [1] });
+  assert.equal(attack.rollResult?.success, false);
+  assert.ok(!attack.awaitingDamage);
+  assert.equal(attack.combat.pendingDamage, undefined);
 });

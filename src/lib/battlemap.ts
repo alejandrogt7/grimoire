@@ -172,6 +172,8 @@ export interface ProceduralMapOptions {
   features?: string[];
   area?: string;
   memory?: BattlemapMemory | null;
+  size?: "small" | "medium" | "large" | "huge";
+  combatantCount?: number;
 }
 
 /**
@@ -196,6 +198,8 @@ export function generateProceduralBattlemap(
     features: options.features,
     area: options.area,
     memory: options.memory,
+    size: options.size,
+    combatantCount: options.combatantCount,
     legacyPropTypes: (customProps || []).map((p) => p.type),
   });
 }
@@ -231,6 +235,46 @@ function isStaticBlocked(map: BattlemapState, x: number, y: number): boolean {
   if (x < 0 || y < 0 || x >= map.cols || y >= map.rows) return true;
   if (!terrainInfoAt(map, x, y).walkable) return true;
   return map.props.some((p) => p.blocksMovement && p.x === x && p.y === y);
+}
+
+/**
+ * A free tile around an anchor ("en corro alrededor del altar"): the closest ring first, and inside
+ * a ring the spot farthest from those already standing there, so a group forms a circle instead of
+ * a line. Only tiles the player can walk to count.
+ */
+export function ringTileAround(
+  map: BattlemapState,
+  combatants: Combatant[],
+  centre: GridCoord,
+  unit: Combatant,
+  reachable: Set<string> | null,
+  maxRing = 5
+): GridCoord | null {
+  const mates = combatants.filter(
+    (c) => c.id !== unit.id && c.anchor && unit.anchor && c.anchor === unit.anchor && c.x !== undefined && c.y !== undefined
+  );
+  let best: GridCoord | null = null;
+  let bestScore = Infinity;
+  for (let dy = -maxRing; dy <= maxRing; dy++) {
+    for (let dx = -maxRing; dx <= maxRing; dx++) {
+      const x = centre.x + dx;
+      const y = centre.y + dy;
+      if (x < 0 || y < 0 || x >= map.cols || y >= map.rows) continue;
+      const ring = Math.max(Math.abs(dx), Math.abs(dy));
+      if (ring === 0) continue;
+      if (isTileBlocked(map, combatants, x, y, unit.id)) continue;
+      if (reachable && !reachable.has(`${x},${y}`)) continue;
+      const spacing = mates.length
+        ? Math.min(...mates.map((m) => Math.max(Math.abs(m.x! - x), Math.abs(m.y! - y))))
+        : 3;
+      const score = ring * 100 + Math.hypot(dx, dy) - Math.min(spacing, 3) * 20;
+      if (score < bestScore) {
+        bestScore = score;
+        best = { x, y };
+      }
+    }
+  }
+  return best;
 }
 
 export function findNearestOpenTile(
@@ -341,7 +385,15 @@ export function ensureBattlemapAndPositions(
     }
 
     let pos: GridCoord | null = null;
-    if (unit.zone === "melee") {
+    // Units that belong somewhere ("around the altar") gather there, filling the ring around it
+    const anchorTiles = unit.anchor ? resolveMapTargetTiles(map, unit.anchor) : [];
+    if (anchorTiles.length) {
+      const centre = nearestTile(anchorTiles, { x: Math.floor(map.cols / 2), y: Math.floor(map.rows / 2) }) ?? anchorTiles[0];
+      pos = ringTileAround(map, next.combatants, centre, unit, reachable);
+    }
+    if (pos) {
+      // placed by its anchor
+    } else if (unit.zone === "melee") {
       pos = findNearestOpenTile(map, next.combatants, px, py - 1, unit.id, { sameElevationAs: playerGround });
     } else if (spawns && reachable) {
       // Archers like high ground they can actually reach; everyone else takes the far side
@@ -362,6 +414,10 @@ export function ensureBattlemapAndPositions(
       if (high) {
         pos = high;
       } else if (unit.zone === "near") {
+        // "Media distancia" grows with the battlefield: 15-25 ft on a tavern map, ~25-45 ft in a vast cave
+        const spread = Math.sqrt((map.cols * map.rows) / 192);
+        const nearMin = Math.round((15 * spread) / 5) * 5;
+        const nearMax = Math.round((25 * spread) / 5) * 5;
         const ring = [...reachable]
           .map((k) => {
             const [x, y] = k.split(",").map(Number);
@@ -369,8 +425,8 @@ export function ensureBattlemapAndPositions(
           })
           .filter(
             (c) =>
-              c.d >= 15 &&
-              c.d <= 25 &&
+              c.d >= nearMin &&
+              c.d <= nearMax &&
               c.y < py &&
               groundElevationAt(map, c.x, c.y) === playerGround &&
               !isTileBlocked(map, next.combatants, c.x, c.y, unit.id)

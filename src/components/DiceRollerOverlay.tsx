@@ -212,7 +212,7 @@ export function DiceRollerOverlay({
     const totalDice =
       request.sides === 20 && request.advantage && request.advantage !== "normal"
         ? 2
-        : Math.max(1, Math.min(6, request.count || 1));
+        : Math.max(1, Math.min(12, request.count || 1));
     return Array.from({ length: totalDice }, () => ({ sides: request.sides }));
   }, [request]);
 

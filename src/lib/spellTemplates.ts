@@ -11,6 +11,12 @@ export interface SpellTacticalMeta {
   saveAbility?: AbilityKey;
   surfaceCreated?: "fire" | "grease" | "water";
   color: string;
+  /** Never misses (Magic Missile): no attack roll, straight to damage. */
+  autoHit: boolean;
+  /** Area without damage dice: only a saving throw and an effect (Grease knocks prone, Web restrains). */
+  controlCondition?: "prone" | "restrained";
+  /** No damage, no area, no healing (Shield, Misty Step): resolved by describing it in the chat. */
+  narrativeOnly: boolean;
 }
 
 export function inferSpellTacticalMeta(spell: Spell): SpellTacticalMeta {
@@ -34,21 +40,29 @@ export function inferSpellTacticalMeta(spell: Spell): SpellTacticalMeta {
   let radiusFt = 0;
   let lengthFt = 0;
 
+  // Sizes written in the description win ("cono de 60 pies", "línea de 100 pies", "radio de 20 pies")
+  const sizeFt = (re: RegExp) => {
+    const m = text.match(re);
+    return m ? parseInt(m[1], 10) : 0;
+  };
   if (/cono|cone|manos ardientes|burning hands|rociada|spray|aliento/i.test(text)) {
     shape = "cone";
-    lengthFt = 15;
+    lengthFt = sizeFt(/(?:cono|cone)[^\d.]{0,12}(\d+)\s*(?:pies|ft)/) || 15;
     rangeFt = 0;
   } else if (/l[ií]nea|line|rel[aá]mpago|lightning bolt|rayo de rel/i.test(text)) {
     shape = "line";
-    lengthFt = 30;
+    lengthFt = sizeFt(/(?:l[ií]nea|line)[^\d.]{0,12}(\d+)\s*(?:pies|ft)/) || (/rel[aá]mpago|lightning/i.test(text) ? 100 : 30);
     rangeFt = 0;
   } else if (
-    /esfera|sphere|bola de fuego|fireball|explosi|onda atronadora|thunderwave|dormir|sleep|nube|cloud|telara[nñ]a|web|grasa|grease|estallido/i.test(
+    /esfera|sphere|cilindro|cylinder|bola de fuego|fireball|explosi|onda atronadora|thunderwave|dormir|sleep|nube|cloud|telara[nñ]a|web|grasa|grease|estallido/i.test(
       text
     )
   ) {
     shape = "sphere";
-    radiusFt = /bola de fuego|fireball|dormir|sleep/i.test(text) ? 20 : 10;
+    radiusFt =
+      sizeFt(/radio[^\d.]{0,12}(\d+)\s*(?:pies|ft)/) ||
+      sizeFt(/(\d+)\s*(?:pies|ft)\s*(?:de\s*)?(?:radio|radius)/) ||
+      (/bola de fuego|fireball|dormir|sleep/i.test(text) ? 20 : 10);
     if (rangeFt === 0) rangeFt = 30;
   } else if (rangeFt === 0 && isHealing) {
     shape = "self";
@@ -90,6 +104,16 @@ export function inferSpellTacticalMeta(spell: Spell): SpellTacticalMeta {
     saveAbility,
     surfaceCreated,
     color,
+    autoHit: shape === "single" && /proyectil m[aá]gico|magic missile|infalible|autom[aá]ticamente/i.test(text),
+    controlCondition:
+      shape !== "single" && !spell.damageDice && !isHealing
+        ? /telara[nñ]a|web|apresad|restrain|enred|entangle/i.test(text)
+          ? "restrained"
+          : /grasa|grease|derribad|prone|resbal/i.test(text)
+            ? "prone"
+            : undefined
+        : undefined,
+    narrativeOnly: shape === "single" && !spell.damageDice && !isHealing,
   };
 }
 

@@ -237,6 +237,10 @@ export interface BattlemapState {
   mapKey?: string;
   seed?: number;
   areaName?: string;
+  /** Features the DM described for this place, kept so the map can be rebuilt in another biome. */
+  features?: string[];
+  /** small 14×11 · medium 16×12 · large 22×16 · huge 30×21, chosen from the place and the crowd. */
+  mapSize?: "small" | "medium" | "large" | "huge";
   /** Ids of the props the generator created, so destroyed ones can be remembered between visits. */
   basePropIds?: string[];
   spawns?: { player: Array<{ x: number; y: number }>; enemy: Array<{ x: number; y: number }> };
@@ -284,6 +288,35 @@ export interface Combatant {
   attackBonus?: number;
   damageDice?: string;
   notes?: string;
+  /** Where on the map this unit starts ("altar", "escalinata"): groups gather around it. */
+  anchor?: string;
+  /** What the player sees when examining an enemy: type, abilities, equipment, traits. */
+  statBlock?: EnemyStatBlock;
+}
+
+export interface StatBlockEntry {
+  name: string;
+  description: string;
+}
+
+export interface EnemyStatBlock {
+  creatureType?: string;
+  size?: string;
+  /** Challenge rating as written in 5e ("1/4", "2"). */
+  cr?: string;
+  speedFt?: number;
+  abilities?: Record<AbilityKey, number>;
+  senses?: string;
+  equipment?: string[];
+  resistances?: string[];
+  immunities?: string[];
+  vulnerabilities?: string[];
+  conditionImmunities?: string[];
+  traits?: StatBlockEntry[];
+  actions?: StatBlockEntry[];
+  reactions?: StatBlockEntry[];
+  /** Built from the numbers alone: no catalogued creature or DM description behind it. */
+  inferred?: boolean;
 }
 
 export interface CombatState {
@@ -296,6 +329,27 @@ export interface CombatState {
   battlemap?: BattlemapState;
   actionEconomy?: ActionEconomy;
   recentEvents?: string[];
+  /** A hit that is waiting for the player to throw the damage dice. */
+  pendingDamage?: PendingDamage;
+}
+
+export interface PendingDamage {
+  id: string;
+  source: "weapon" | "spell";
+  /** Weapon or spell name. */
+  sourceName: string;
+  targetId: string;
+  targetName: string;
+  /** Dice the player throws, already doubled on a critical (e.g. "2d8"). */
+  dice: string;
+  modifier: number;
+  /** Extra dice the server adds (Sneak Attack), when they differ from the main dice. */
+  extraDice?: string;
+  extraLabel?: string;
+  damageType: string;
+  critical: boolean;
+  attackTotal: number;
+  targetAc: number;
 }
 
 export interface PendingRoll {

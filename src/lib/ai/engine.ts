@@ -1,6 +1,7 @@
 import {
   addMessage,
   EMPTY_COMBAT,
+  getBattlemapMemory,
   getCampaignBundle,
   getSettings,
   saveCampaignSnapshot,
@@ -8,6 +9,7 @@ import {
   updateCampaign,
   upsertNpc,
 } from "@/lib/db";
+import { buildMapKey } from "@/lib/mapgen";
 import {
   formatMod,
   randomDie,
@@ -18,6 +20,7 @@ import {
   classifyCombatChatIntent,
   computeEnemyMorale,
   executePlayerCastSpell,
+  executePlayerDamageRoll,
   executePlayerCombatMove,
   executePlayerGridMove,
   executePlayerMove,
@@ -40,6 +43,7 @@ import {
   BattlemapPropType,
   BattlemapSurfaceType,
   CampaignBundle,
+  Combatant,
   CombatZone,
   PendingRoll,
   RollResult,
@@ -54,6 +58,8 @@ import {
 import { buildNarratorSystemPrompt, buildRefereeSystemPrompt, parseSuggestedActions } from "./prompts";
 import { buildWorldSnapshot } from "./worldSnapshot";
 import { applyRefereeStateUpdate, discoverMentionedEntities } from "./stateUpdate";
+import { detectSceneEnemies } from "./sceneEnemies";
+import { buildEnemyStatBlock } from "../bestiary";
 import {
   awaitBackgroundWork,
   formatDirectivesBlock,
@@ -162,6 +168,7 @@ Formato JSON exacto:
       damageDice: typeof e.damageDice === "string" ? e.damageDice : "1d6+1",
       morale: "steady" as "steady" | "shaken" | "broken",
     };
+    (unit as Combatant).statBlock = buildEnemyStatBlock(unit);
     unit.morale = computeEnemyMorale(unit);
     nextCombat.combatants.push(unit);
     existingLower.add(name.toLowerCase());
@@ -244,7 +251,8 @@ export async function runDeterministicCombatAction(params: {
       | "set_map_biome"
       | "set_map_floor"
       | "toggle_prop"
-      | "toggle_surface";
+      | "toggle_surface"
+      | "roll_damage";
     targetId?: string;
     combatantId?: string;
     spellId?: string;
@@ -281,15 +289,51 @@ export async function runDeterministicCombatAction(params: {
     throw new Error("No hay ningún combate activo.");
   }
 
+  // A hit still waiting for its damage dice is settled (server roll) before anything else happens
+  if (bundle.campaign.combatState.pendingDamage && params.action.type !== "roll_damage") {
+    const settled = executePlayerDamageRoll({
+      combat: bundle.campaign.combatState,
+      character: bundle.character,
+    });
+    if (settled.ok) {
+      bundle.campaign.combatState = settled.combat;
+      bundle.character = settled.character;
+      saveCharacter(settled.character);
+      updateCampaign(params.campaignId, { combatState: settled.combatEnded ? EMPTY_COMBAT : settled.combat });
+      if (settled.events.length) {
+        addMessage(params.campaignId, "system", settled.events.join(" · "), {
+          rollResult: settled.rollResult,
+          stateChanges: settled.events,
+        });
+      }
+      if (settled.combatEnded) {
+        return { status: "completed", rollResult: settled.rollResult, bundle: getCampaignBundle(params.campaignId)! };
+      }
+    }
+  }
+
   // Tabletop customization actions (no turn cost, instant!)
   if (params.action.type === "set_map_biome" && params.action.biome) {
     const nextCombat = ensureBattlemapAndPositions(
       bundle.campaign.combatState,
       bundle.campaign.currentLocation
     );
+    // Same place, same described features and area: only the look of the ground changes
+    const previousMap = nextCombat.battlemap;
     const freshMap = generateProceduralBattlemap(
       bundle.campaign.currentLocation,
-      params.action.biome
+      params.action.biome,
+      undefined,
+      {
+        features: previousMap?.features,
+        area: previousMap?.areaName,
+        size: previousMap?.mapSize,
+        combatantCount: nextCombat.combatants.length,
+        memory: getBattlemapMemory(
+          params.campaignId,
+          buildMapKey(bundle.campaign.currentLocation, params.action.biome, previousMap?.areaName)
+        ),
+      }
     );
     freshMap.floorImageUrl = nextCombat.battlemap?.floorImageUrl;
     nextCombat.battlemap = freshMap;
@@ -507,6 +551,12 @@ export async function runDeterministicCombatAction(params: {
       reckless: params.action.reckless,
       clientRawRolls: params.action.clientRawRolls,
     });
+  } else if (params.action.type === "roll_damage") {
+    res = executePlayerDamageRoll({
+      combat: bundle.campaign.combatState,
+      character: bundle.character,
+      clientRawRolls: params.action.clientRawRolls,
+    });
   } else if (params.action.type === "shove" && params.action.targetId) {
     res = executePlayerShove({
       combat: bundle.campaign.combatState,
@@ -584,8 +634,24 @@ export async function runDeterministicCombatAction(params: {
     }
   }
 
+  // The attack hit and now waits for the damage dice: no narration yet, the client opens the damage tray
+  if (res.awaitingDamage) {
+    addMessage(params.campaignId, "system", res.events.join(" · "), {
+      rollResult: res.rollResult,
+      stateChanges: res.events,
+    });
+    return {
+      status: "completed",
+      rollResult: res.rollResult,
+      bundle: getCampaignBundle(params.campaignId)!,
+    };
+  }
+
   // For lightweight tactical toggles (move, dodge, disengage, dash, potion) without weapon attack, log cleanly in chronicle without burning LLM latency!
-  if (params.action.type !== "weapon_attack" && !res.combatEnded) {
+  const narrated =
+    params.action.type === "weapon_attack" ||
+    (params.action.type === "roll_damage" && bundle.campaign.combatState.pendingDamage?.source === "weapon");
+  if (!narrated && !res.combatEnded) {
     addMessage(params.campaignId, "system", res.events.join(" · "), {
       rollResult: res.rollResult,
       stateChanges: res.events,
@@ -795,6 +861,35 @@ const REFEREE_FALLBACK_WARNING =
  * player sees them; malformed or empty JSON degrades to narration-only with a visible warning instead of
  * silently desynchronising the world state.
  */
+/**
+ * A combat that starts without its enemies (small models forget "spawnEnemies") gets them from the
+ * scene before anything is applied, instead of a generic "Enemigo" glued to the player.
+ */
+async function fillMissingEnemies(
+  bundle: CampaignBundle,
+  update: RefereeOutput["stateUpdate"] | undefined,
+  actionText: string,
+  callbacks?: StreamCallbacks
+) {
+  if (!update || update.combatAction !== "start" || bundle.campaign.combatState.active) return;
+  if (update.spawnEnemies && update.spawnEnemies.length > 0) return;
+  callbacks?.onPhase?.("Reuniendo a los enemigos de la escena...");
+  const found = await detectSceneEnemies({ bundle, settings: getSettings(), actionText });
+  if (found.length) {
+    update.spawnEnemies = found.map((f) => ({
+      name: f.name,
+      maxHp: f.maxHp,
+      ac: f.ac,
+      zone: f.zone,
+      attackBonus: f.attackBonus,
+      damageDice: f.damageDice,
+      notes: f.notes,
+      count: f.count,
+      near: f.near,
+    }));
+  }
+}
+
 async function runRefereeStage(params: {
   config: AppSettings["referee"];
   settings: AppSettings;
@@ -983,6 +1078,8 @@ export async function processPlayerAction(params: {
     }
   }
 
+  await fillMissingEnemies(refreshed, refData.stateUpdate, params.actionText, params.callbacks);
+
   // If combat is starting right now AND an attack roll is pending, start combat FIRST so the Initiative Ribbon & Enemy Card appear immediately!
   if (
     !params.skipRollCheck &&
@@ -1160,6 +1257,8 @@ export async function resolveRollAndContinue(params: {
       };
     }
   }
+
+  await fillMissingEnemies(refreshed, refData.stateUpdate, pending.originalAction, params.callbacks);
 
   let stateChanges: string[] = [];
   let latestBundle = refreshed;

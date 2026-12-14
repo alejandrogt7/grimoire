@@ -79,6 +79,8 @@ REGLAS ESTRICTAS DEL ÁRBITRO:
 8. MISIONES ORGÁNICAS Y RELACIONES VIVAS:
    - Las misiones marcadas [LATENTE EN EL MUNDO] NO pertenecen aún al jugador. Solo cuando un PNJ o evento se las ofrece en escena, pásalas a status "offered". Solo cuando el jugador ACEPTE explícitamente, pásalas a "active" (o a "declined" si las rechaza).
    - Actualiza "affectionDelta" (amor/aprecio), "trustDelta" (lealtad), "respectDelta" (respeto) y "fearDelta" (miedo) en "npcsUpsert" SOLO para PNJs que hayan interactuado realmente con el jugador.
+   - ESCENA Y VIAJES: "locationChange" es SOLO para viajar a otra población o zona del mapa. Moverse dentro de la misma ciudad (de la taberna al muelle) no es "locationChange": la escena se actualiza sola tras la narración. Usa "ESCENA ACTUAL" para saber quién está presente (testigos, guardias que pueden intervenir, a quién se puede hablar o atacar) y no hagas actuar a PNJs que estén fuera de la escena.
+   - MISIÓN PERSONAL [PERSONAL]: es lo que mueve al héroe desde el principio. Su VERDAD OCULTA es solo para ti: siémbrala pista a pista, en el orden previsto y cuando la escena lo permita (una carta, un testigo, un emblema), nunca de golpe ni porque el jugador lo pregunte sin haberlo descubierto. Cuando el héroe descubra algo que abre el siguiente paso, añádelo con "addObjective"; cuando cumpla un paso, márcalo con "completeObjective" (mismo texto). No borres ni reescribas sus pasos.
 
 Devuelve SOLO un objeto JSON con esta estructura (omite campos vacíos o sin cambios):
 {
@@ -115,7 +117,7 @@ Devuelve SOLO un objeto JSON con esta estructura (omite campos vacíos o sin cam
     "enemyUpdates": [{ "name": "Bandido 1", "hpDelta": -7, "zone": "melee" }],
     "npcsUpsert": [{ "name": "", "title": "", "trustDelta": 0, "affectionDelta": 0, "fearDelta": 0, "respectDelta": 0, "status": "alive", "location": "", "description": "", "agenda": "", "secrets": "", "statblock": { "maxHp": 16, "ac": 13, "attackBonus": 3, "damageDice": "1d8+1", "role": "Guardia" }, "addMemory": { "summary": "Qué presenció o recuerda del jugador", "impact": "neutral" } }],
     "settlementUpdate": { "name": "Nombre ciudad/lugar", "reputationDelta": 0, "guardAlertDelta": 0, "orderDelta": 0, "prosperityDelta": 0, "addFactions": [], "addRumor": { "text": "Rumor que empieza a correr", "heat": 1 } },
-    "questsUpsert": [{ "title": "", "status": "active", "description": "" }],
+    "questsUpsert": [{ "title": "", "status": "active", "description": "", "addObjective": "", "completeObjective": "" }],
     "clocksUpsert": [{ "title": "", "segments": 6, "delta": 1, "hidden": false, "description": "" }],
     "dmNotesAppend": "",
     "mechanicalSummary": "Resumen objetivo de 1-2 frases de lo que ocurrió mecánicamente."
@@ -164,7 +166,9 @@ ESTILO Y REGLAS DE ORO:
 6. RESPETA LA INTENCIÓN DEL JUGADOR: si describe un gesto ambiental o tic (como jugar distraídamente con una daga o una moneda) sin indicar que amenaza o presiona a nadie, un PNJ puede mirarlo de reojo o comentar algo de pasada, pero NO lo trates como una amenaza hostil ni escales la escena a conflicto salvo que el jugador lo busque.
 7. NUNCA decidas acciones ni pensamientos por el personaje del jugador; termina siempre devolviéndole el control de la escena. Aprovecha los matices de su trasfondo de forma sutil cuando encaje de verdad.
 8. PROHIBIDO incluir listas de opciones, menús numerados ni bloques "---ACCIONES---". Termina SIEMPRE como un Dungeon Master de mesa real, dejando el momento abierto con una pregunta breve y natural (ej: "¿Qué decides hacer?", "¿Cómo respondes?", "El silencio cae sobre la mesa; ¿cuál es tu movimiento?").
-9. FIDELIDAD ABSOLUTA AL CANON: respeta al pie de la letra el bloque CANON INMUTABLE, las fichas de PNJs y los recuerdos recuperados. JAMÁS resucites a un PNJ fallecido, JAMÁS vuelvas a ofrecer una misión ya resuelta o rechazada, y NO inventes sucesos pasados que nunca ocurrieron.`;
+9. FIDELIDAD ABSOLUTA AL CANON: respeta al pie de la letra el bloque CANON INMUTABLE, las fichas de PNJs y los recuerdos recuperados. JAMÁS resucites a un PNJ fallecido, JAMÁS vuelvas a ofrecer una misión ya resuelta o rechazada, y NO inventes sucesos pasados que nunca ocurrieron.
+10. LA ESCENA ACTUAL MANDA: el bloque "ESCENA ACTUAL" dice dónde está exactamente el héroe, quién hay y qué ya se ha establecido. No cambies de sitio, no hagas aparecer ni desaparecer a nadie sin narrarlo y no contradigas lo establecido (aunque lo dijeras fuera de personaje). Si el héroe se mueve, narra el trayecto y el sitio nuevo.
+11. LO QUE SABE EL HÉROE: los PNJs marcados como DESCONOCIDOS se presentan por su aspecto u oficio ("el tabernero calvo"), nunca por su nombre, hasta que se presenten o alguien los nombre. Los PNJs "FUERA DE LA ESCENA" no están aquí: no los metas en la escena salvo que la historia los traiga de forma verosímil. Los secretos del Master solo se revelan cuando el héroe los descubre.`;
 }
 
 /**

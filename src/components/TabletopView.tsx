@@ -292,6 +292,7 @@ export function TabletopView({
         onDone: (payload) => {
           if (payload.bundle) setBundle(payload.bundle);
           resetStreamState();
+          refreshSceneSoon();
         },
         onError: (msg) => {
           setError(msg);
@@ -354,6 +355,7 @@ export function TabletopView({
         onDone: (payload) => {
           if (payload.bundle) setBundle(payload.bundle);
           resetStreamState();
+          refreshSceneSoon();
         },
         onError: (msg) => {
           setError(msg);
@@ -788,6 +790,50 @@ export function TabletopView({
 
     void dispatchCombatAction(payload);
   };
+
+  // Games created before personal quests existed get one, forged once from the hero's backstory.
+  const personalQuestAsked = useRef(false);
+  useEffect(() => {
+    if (personalQuestAsked.current || bundle.quests.some((q) => q.personal)) return;
+    personalQuestAsked.current = true;
+    fetch(`/api/campaigns/${bundle.campaign.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "ensure_personal_quest" }),
+    })
+      .then((r) => r.json())
+      .then((data: { bundle?: CampaignBundle }) => {
+        const fresh = data.bundle;
+        if (!fresh) return;
+        // Only take what this request added; a turn may have run meanwhile.
+        setBundle((prev) => ({
+          ...prev,
+          quests: fresh.quests,
+          messages: fresh.messages.length >= prev.messages.length ? fresh.messages : prev.messages,
+        }));
+      })
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bundle.campaign.id]);
+
+  // The scene keeper writes a few seconds after each turn; pick its result up without a reload.
+  const sceneTimers = useRef<number[]>([]);
+  const refreshSceneSoon = () => {
+    sceneTimers.current.forEach((t) => window.clearTimeout(t));
+    sceneTimers.current = [5000, 14000].map((ms) =>
+      window.setTimeout(async () => {
+        try {
+          const res = await fetch(`/api/campaigns/${bundle.campaign.id}`);
+          const data = (await res.json()) as { bundle?: CampaignBundle };
+          const scene = data.bundle?.campaign.scene;
+          if (scene) setBundle((prev) => ({ ...prev, campaign: { ...prev.campaign, scene } }));
+        } catch {
+          // Next turn brings it anyway
+        }
+      }, ms)
+    );
+  };
+  useEffect(() => () => sceneTimers.current.forEach((t) => window.clearTimeout(t)), []);
 
   const patchCampaign = async (body: Record<string, unknown>) => {
     setBusy(true);
@@ -1651,7 +1697,12 @@ export function TabletopView({
         {/* Right column: where you are and what you are after */}
         {!boardMode && (
           <aside className="hidden min-h-0 space-y-4 overflow-y-auto px-5 pb-6 pt-7 xl:block">
-            <PlacePanel place={bundle.campaign.currentLocation} time={bundle.campaign.inWorldTime} region={bundle.locations.find((l) => l.name === bundle.campaign.currentLocation)?.region} />
+            <PlacePanel
+              place={bundle.campaign.currentLocation}
+              time={bundle.campaign.inWorldTime}
+              region={bundle.locations.find((l) => l.name === bundle.campaign.currentLocation)?.region}
+              scene={bundle.campaign.scene}
+            />
             <QuestPanel quests={bundle.quests} onOpenJournal={() => openCompendium("all")} />
           </aside>
         )}

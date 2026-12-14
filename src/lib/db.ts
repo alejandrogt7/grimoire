@@ -16,6 +16,7 @@ import {
   NpcRecord,
   NpcStatblock,
   PendingRoll,
+  SceneState,
   QuestRecord,
   SettlementRumor,
   ThreatClock,
@@ -24,6 +25,7 @@ import {
 import { extractMemoryKeywords } from "./memory";
 import { extractMapMemory } from "./mapgen";
 import { calculateArmorClass } from "./rules";
+import { applyObjectiveChanges } from "./personalQuest";
 
 const DATA_DIR = process.env.GRIMOIRE_DATA_DIR || path.join(process.cwd(), "data");
 const DB_PATH = path.join(DATA_DIR, "grimoire.db");
@@ -280,9 +282,21 @@ function parseJsonSafe<T>(raw: unknown, fallback: T): T {
   }
 }
 
+/** Newer columns, checked once per module load so a dev server that kept its connection open picks them up too. */
+let lateColumnsChecked = false;
+function ensureLateColumns(db: DatabaseSync): void {
+  ensureColumn(db, "quests", "personal", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "quests", "secret", "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "campaigns", "scene_json", "TEXT");
+}
+
 export function getDb(): DatabaseSync {
   if (!globalThis.__grimoireDb) {
     globalThis.__grimoireDb = initDb();
+  }
+  if (!lateColumnsChecked) {
+    ensureLateColumns(globalThis.__grimoireDb);
+    lateColumnsChecked = true;
   }
   return globalThis.__grimoireDb;
 }
@@ -323,6 +337,16 @@ export function saveSettings(settings: AppSettings): AppSettings {
   return getSettings();
 }
 
+function parseScene(raw: unknown): SceneState | null {
+  if (!raw) return null;
+  try {
+    const s = JSON.parse(String(raw)) as SceneState;
+    return s && typeof s.place === "string" && Array.isArray(s.present) ? s : null;
+  } catch {
+    return null;
+  }
+}
+
 function rowToCampaign(row: Record<string, unknown>): Campaign {
   return {
     id: String(row.id),
@@ -341,6 +365,7 @@ function rowToCampaign(row: Record<string, unknown>): Campaign {
     pendingRoll: row.pending_roll_json
       ? (JSON.parse(String(row.pending_roll_json)) as PendingRoll)
       : null,
+    scene: parseScene(row.scene_json),
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
   };
@@ -544,6 +569,8 @@ export function getCampaignBundle(campaignId: string): CampaignBundle | null {
       status: r.status as QuestRecord["status"],
       description: String(r.description),
       objectives: JSON.parse(String(r.objectives_json || "[]")),
+      personal: Number(r.personal || 0) === 1,
+      secret: String(r.secret || ""),
       updatedAt: String(r.updated_at),
     })),
     locations: locRows.map((r) => ({
@@ -631,6 +658,7 @@ export function updateCampaign(
     dmNotes: string;
     combatState: CombatState;
     pendingRoll: PendingRoll | null;
+    scene: SceneState | null;
   }>
 ): void {
   const db = getDb();
@@ -654,6 +682,7 @@ export function updateCampaign(
       dm_notes = ?,
       combat_state_json = ?,
       pending_roll_json = ?,
+      scene_json = ?,
       updated_at = ?
      WHERE id = ?`
   ).run(
@@ -673,6 +702,11 @@ export function updateCampaign(
         ? JSON.stringify(patch.pendingRoll)
         : null
       : (current.pending_roll_json as string | null),
+    patch.scene !== undefined
+      ? patch.scene
+        ? JSON.stringify(patch.scene)
+        : null
+      : ((current.scene_json as string | null) ?? null),
     now,
     campaignId
   );
@@ -859,7 +893,7 @@ export function restoreLatestSnapshot(campaignId: string): {
       `UPDATE campaigns SET
         title = ?, setting = ?, tone = ?, lethality = ?, content_rating = ?,
         world_summary = ?, current_location = ?, in_world_time = ?, dm_notes = ?,
-        combat_state_json = ?, pending_roll_json = ?, updated_at = ?
+        combat_state_json = ?, pending_roll_json = ?, scene_json = ?, updated_at = ?
        WHERE id = ?`
     ).run(
       b.campaign.title,
@@ -873,6 +907,7 @@ export function restoreLatestSnapshot(campaignId: string): {
       b.campaign.dmNotes,
       JSON.stringify(b.campaign.combatState || EMPTY_COMBAT),
       b.campaign.pendingRoll ? JSON.stringify(b.campaign.pendingRoll) : null,
+      b.campaign.scene ? JSON.stringify(b.campaign.scene) : null,
       now,
       campaignId
     );
@@ -968,8 +1003,8 @@ export function restoreLatestSnapshot(campaignId: string): {
     db.prepare("DELETE FROM quests WHERE campaign_id = ?").run(campaignId);
     for (const q of b.quests || []) {
       db.prepare(
-        `INSERT INTO quests (id, campaign_id, title, status, description, objectives_json, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO quests (id, campaign_id, title, status, description, objectives_json, personal, secret, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         q.id,
         campaignId,
@@ -977,6 +1012,8 @@ export function restoreLatestSnapshot(campaignId: string): {
         q.status,
         q.description,
         JSON.stringify(q.objectives || []),
+        q.personal ? 1 : 0,
+        q.secret || "",
         q.updatedAt
       );
     }
@@ -1247,6 +1284,12 @@ export function upsertQuest(
     status?: QuestRecord["status"];
     description?: string;
     objectives?: { text: string; done: boolean }[];
+    /** Appends a step the hero has just uncovered (ignored if already listed). */
+    addObjective?: string;
+    /** Marks a listed step done (matched loosely by text). */
+    completeObjective?: string;
+    personal?: boolean;
+    secret?: string;
   }
 ): QuestRecord {
   const db = getDb();
@@ -1260,11 +1303,17 @@ export function upsertQuest(
   if (existing) {
     const nextStatus = quest.status || (String(existing.status) as QuestRecord["status"]);
     const nextDesc = quest.description || String(existing.description);
-    const nextObj = quest.objectives ?? JSON.parse(String(existing.objectives_json || "[]"));
+    const nextObj = applyObjectiveChanges(
+      quest.objectives ?? JSON.parse(String(existing.objectives_json || "[]")),
+      quest.addObjective,
+      quest.completeObjective
+    );
+    const nextPersonal = quest.personal ?? Number(existing.personal || 0) === 1;
+    const nextSecret = quest.secret ?? String(existing.secret || "");
     db.prepare(
-      `UPDATE quests SET status = ?, description = ?, objectives_json = ?, updated_at = ?
+      `UPDATE quests SET status = ?, description = ?, objectives_json = ?, personal = ?, secret = ?, updated_at = ?
        WHERE id = ?`
-    ).run(nextStatus, nextDesc, JSON.stringify(nextObj), now, String(existing.id));
+    ).run(nextStatus, nextDesc, JSON.stringify(nextObj), nextPersonal ? 1 : 0, nextSecret, now, String(existing.id));
     return {
       id: String(existing.id),
       campaignId,
@@ -1272,15 +1321,17 @@ export function upsertQuest(
       status: nextStatus,
       description: nextDesc,
       objectives: nextObj,
+      personal: nextPersonal,
+      secret: nextSecret,
       updatedAt: now,
     };
   }
 
   const id = crypto.randomUUID();
-  const objectives = quest.objectives ?? [];
+  const objectives = applyObjectiveChanges(quest.objectives ?? [], quest.addObjective, quest.completeObjective);
   db.prepare(
-    `INSERT INTO quests (id, campaign_id, title, status, description, objectives_json, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO quests (id, campaign_id, title, status, description, objectives_json, personal, secret, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     id,
     campaignId,
@@ -1288,6 +1339,8 @@ export function upsertQuest(
     quest.status || "active",
     quest.description || "",
     JSON.stringify(objectives),
+    quest.personal ? 1 : 0,
+    quest.secret || "",
     now
   );
   return {
@@ -1297,6 +1350,8 @@ export function upsertQuest(
     status: quest.status || "active",
     description: quest.description || "",
     objectives,
+    personal: Boolean(quest.personal),
+    secret: quest.secret || "",
     updatedAt: now,
   };
 }
@@ -1436,8 +1491,8 @@ export function importCampaignBundle(bundle: CampaignBundle): CampaignBundle {
     `INSERT INTO campaigns (
       id, title, setting, tone, lethality, content_rating, world_summary,
       current_location, in_world_time, dm_notes, combat_state_json,
-      pending_roll_json, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      pending_roll_json, scene_json, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     newCampaignId,
     `${c.title} (Importada)`,
@@ -1451,6 +1506,7 @@ export function importCampaignBundle(bundle: CampaignBundle): CampaignBundle {
     c.dmNotes || "",
     JSON.stringify(c.combatState || EMPTY_COMBAT),
     c.pendingRoll ? JSON.stringify(c.pendingRoll) : null,
+    c.scene ? JSON.stringify(c.scene) : null,
     now,
     now
   );
@@ -1517,8 +1573,8 @@ export function importCampaignBundle(bundle: CampaignBundle): CampaignBundle {
 
   for (const q of bundle.quests || []) {
     db.prepare(
-      `INSERT INTO quests (id, campaign_id, title, status, description, objectives_json, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO quests (id, campaign_id, title, status, description, objectives_json, personal, secret, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       crypto.randomUUID(),
       newCampaignId,
@@ -1526,6 +1582,8 @@ export function importCampaignBundle(bundle: CampaignBundle): CampaignBundle {
       q.status || "active",
       q.description || "",
       JSON.stringify(q.objectives || []),
+      q.personal ? 1 : 0,
+      q.secret || "",
       q.updatedAt || now
     );
   }

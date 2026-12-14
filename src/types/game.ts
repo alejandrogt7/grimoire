@@ -517,6 +517,10 @@ export interface QuestRecord {
   status: "unoffered" | "offered" | "active" | "completed" | "failed" | "declined";
   description: string;
   objectives: { text: string; done: boolean }[];
+  /** The hero's own quest, born from their backstory. */
+  personal?: boolean;
+  /** DM-only truth behind the quest and how it unfolds; never shown to the player. */
+  secret?: string;
   updatedAt: string;
 }
 
@@ -585,6 +589,35 @@ export type CampaignLethality = "heroic" | "balanced" | "brutal";
 
 export type ContentRating = "standard" | "mature_dark" | "unfiltered_fade" | "unfiltered";
 
+/** Someone in the current scene, as the hero perceives them. */
+export interface ScenePresence {
+  /** How the hero sees them: "el tabernero, calvo y con delantal". Never relies on knowing the name. */
+  label: string;
+  /** Their real name when there is one (a known NPC or someone named in the story). */
+  name?: string;
+  /** Whether the hero knows that name; if not, the DM must not use it until they introduce themselves. */
+  known: boolean;
+  /** For groups: "3 guardias del Puño Llameante". */
+  count?: number;
+  attitude?: string;
+}
+
+/** Where exactly the hero is and what is around them right now. Kept up to date after every narration. */
+export interface SceneState {
+  /** Precise spot: "Taberna La Sirena Sedienta, Ciudad Baja". */
+  place: string;
+  /** The settlement or region it belongs to (the campaign's current location). */
+  settlement: string;
+  /** Established look of the place: light, noise, crowd. */
+  description: string;
+  present: ScenePresence[];
+  /** Concrete details already established (by narration or by the DM out of character); must not be contradicted. */
+  facts: string[];
+  /** Nearby spots the hero can go to from here. */
+  exits: string[];
+  updatedAt: string;
+}
+
 export interface Campaign {
   id: string;
   title: string;
@@ -598,6 +631,8 @@ export interface Campaign {
   dmNotes: string;
   combatState: CombatState;
   pendingRoll: PendingRoll | null;
+  /** Current scene; missing until the first narration of a game is read (older games get it on their next turn). */
+  scene?: SceneState | null;
   createdAt: string;
   updatedAt: string;
 }

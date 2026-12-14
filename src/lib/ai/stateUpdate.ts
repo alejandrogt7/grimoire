@@ -20,6 +20,7 @@ import { RefereeOutput } from "./refereeSchema";
 import { ensureBattlemapAndPositions, inferBiomeFromLocation } from "@/lib/battlemap";
 import { buildMapKey } from "@/lib/mapgen";
 import { applyCombatantMoves, applyMapChanges } from "@/lib/mapActions";
+import { norm, resetSceneForTravel } from "@/lib/scene";
 
 export const DM_NOTES_HARD_LIMIT = 12000;
 
@@ -306,6 +307,10 @@ export function applyRefereeStateUpdate(
     );
     const canonicalName = existingLoc?.name || update.locationChange.name.trim();
     campaignPatch.currentLocation = canonicalName;
+    // Travelling elsewhere leaves the old scene (its tavern, its crowd) behind.
+    if (norm(canonicalName) !== norm(bundle.campaign.currentLocation)) {
+      campaignPatch.scene = resetSceneForTravel(canonicalName);
+    }
     upsertLocation(campaignId, {
       name: canonicalName,
       region: update.locationChange.region || existingLoc?.region || bundle.campaign.setting,
@@ -400,8 +405,19 @@ export function applyRefereeStateUpdate(
   if (update.questsUpsert?.length) {
     for (const q of update.questsUpsert) {
       if (!q.title?.trim()) continue;
-      upsertQuest(campaignId, q);
-      stateChanges.push(`Misión: ${q.title}`);
+      const existing = bundle.quests.find((e) => e.title.toLowerCase() === q.title.trim().toLowerCase());
+      if (existing?.personal) {
+        // The hero's own quest only ever grows: a full objectives list from the model is read as additions and ticks.
+        upsertQuest(campaignId, { title: existing.title, status: q.status, description: q.description, addObjective: q.addObjective, completeObjective: q.completeObjective });
+        for (const o of q.objectives || []) {
+          upsertQuest(campaignId, { title: existing.title, addObjective: o.text, completeObjective: o.done ? o.text : undefined });
+        }
+      } else {
+        upsertQuest(campaignId, q);
+      }
+      if (q.addObjective?.trim()) stateChanges.push(`Nuevo paso en «${existing?.title || q.title}»: ${q.addObjective.trim()}`);
+      else if (q.completeObjective?.trim()) stateChanges.push(`Paso cumplido en «${existing?.title || q.title}»`);
+      else stateChanges.push(`Misión: ${q.title}`);
     }
   }
 

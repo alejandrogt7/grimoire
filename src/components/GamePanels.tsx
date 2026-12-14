@@ -3,7 +3,7 @@
 import React from "react";
 import { ArrowUpCircle, Backpack, Coins, Shield, Sparkles } from "lucide-react";
 import { CONDITIONS } from "@/lib/srd5e";
-import { Character, Companion, QuestRecord, RollResult } from "@/types/game";
+import { Character, Companion, QuestRecord, RollResult, SceneState } from "@/types/game";
 
 /** Round portrait medallion: the initial in a ringed coin (bronze for the hero, green for allies). */
 export function Medallion({
@@ -170,7 +170,11 @@ export function PartyPanel({
 
 /** The active quests with their objectives, as a journal page in the side column. */
 export function QuestPanel({ quests, onOpenJournal }: { quests: QuestRecord[]; onOpenJournal: () => void }) {
-  const active = quests.filter((q) => q.status === "active").slice(0, 3);
+  // The hero's own quest leads; it is what moves them from the first scene.
+  const active = quests
+    .filter((q) => q.status === "active")
+    .sort((a, b) => Number(Boolean(b.personal)) - Number(Boolean(a.personal)))
+    .slice(0, 3);
   return (
     <div className="panel rounded-[4px] p-3.5">
       <div className="flex items-center justify-between">
@@ -184,9 +188,10 @@ export function QuestPanel({ quests, onOpenJournal }: { quests: QuestRecord[]; o
       ) : (
         active.map((q, i) => (
           <div key={q.id} className={i ? "mt-4 border-t border-[var(--line)] pt-3" : "mt-2"}>
+            {q.personal && <span className="label text-[var(--gold)]">Personal</span>}
             <h4 className="font-display text-[15px] text-stone-100">{q.title}</h4>
             <ul className="mt-1.5 space-y-1">
-              {(q.objectives.length ? q.objectives : [{ text: q.description, done: false }]).slice(0, 4).map((o, j) => (
+              {(q.objectives.length ? q.objectives : [{ text: q.description, done: false }]).slice(-4).map((o, j) => (
                 <li
                   key={j}
                   className={`flex items-start gap-2.5 text-[12.5px] leading-snug ${
@@ -208,13 +213,50 @@ export function QuestPanel({ quests, onOpenJournal }: { quests: QuestRecord[]; o
 }
 
 /** Where the hero stands and when. */
-export function PlacePanel({ place, time, region }: { place: string; time: string; region?: string }) {
+export function PlacePanel({
+  place,
+  time,
+  region,
+  scene,
+}: {
+  place: string;
+  time: string;
+  region?: string;
+  scene?: SceneState | null;
+}) {
+  const spot = scene?.place && scene.place !== place ? scene.place : null;
   return (
     <div className="panel rounded-[4px] p-3.5">
       <span className="label">Lugar</span>
-      <div className="mt-2 font-display text-[17px] leading-tight text-stone-100">{place}</div>
-      {region && <div className="mt-0.5 text-[11.5px] text-stone-600">{region}</div>}
+      <div className="mt-2 font-display text-[17px] leading-tight text-stone-100">{spot || place}</div>
+      {spot ? (
+        <div className="mt-0.5 text-[11.5px] text-stone-600">{place}</div>
+      ) : (
+        region && <div className="mt-0.5 text-[11.5px] text-stone-600">{region}</div>
+      )}
       <div className="mt-2 text-[12px] text-stone-400">{time}</div>
+      {scene && scene.present.length > 0 && (
+        <>
+          <div className="label mt-3.5">Alrededor</div>
+          <ul className="mt-1.5 space-y-1">
+            {scene.present.slice(0, 8).map((p, i) => (
+              <li key={i} className="flex items-start gap-2.5 text-[12.5px] leading-snug text-stone-400">
+                <span className="mt-[6px] h-[5px] w-[5px] shrink-0 rounded-full bg-[var(--gold-dim)]" />
+                <span>
+                  {p.count ? `${p.count} × ` : ""}
+                  {p.known && p.name && !p.label.includes(p.name) ? (
+                    <>
+                      <span className="text-stone-200">{p.name}</span>, {p.label}
+                    </>
+                  ) : (
+                    p.label
+                  )}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </div>
   );
 }

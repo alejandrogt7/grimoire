@@ -24,6 +24,7 @@ import {
 } from "@/lib/db";
 import { buildExtractiveChapterSummary, splitDmNotes } from "@/lib/memory";
 import { simulateWorldTick } from "@/lib/simulation";
+import { updateSceneFromText } from "./sceneKeeper";
 import { CampaignBundle, ChatMessage } from "@/types/game";
 import { callLLM, extractJsonObject, LLMMessage } from "./providers";
 import {
@@ -46,8 +47,8 @@ const CHAPTER_MIN_MESSAGES = 8;
 const CHAPTER_MAX_MESSAGES = 24;
 /** Above this many chars of dynamic DM notes, condense them in the background. */
 const DM_NOTES_SOFT_LIMIT = 2600;
-/** Max time a new player action waits for the previous turn's background work. */
-const BACKGROUND_WAIT_MS = 8000;
+/** Max time a new player action waits for the previous turn's scene update. */
+const SCENE_WAIT_MS = 15000;
 
 function addDirective(campaignId: string, text: string): void {
   addMessage(campaignId, "system", `${DIRECTOR_PREFIX} ${text}`);
@@ -58,8 +59,10 @@ function addDirective(campaignId: string, text: string): void {
 // ---------------------------------------------------------------------------------------------
 
 const backgroundQueues = new Map<string, Promise<void>>();
+/** The latest scene update per campaign: the only background work a new turn has to wait for. */
+const sceneTasks = new Map<string, Promise<void>>();
 
-function enqueueBackground(campaignId: string, label: string, task: () => Promise<void>): void {
+function enqueueBackground(campaignId: string, label: string, task: () => Promise<void>): Promise<void> {
   const prev = backgroundQueues.get(campaignId) ?? Promise.resolve();
   const next: Promise<void> = prev
     .then(task)
@@ -70,13 +73,39 @@ function enqueueBackground(campaignId: string, label: string, task: () => Promis
       if (backgroundQueues.get(campaignId) === next) backgroundQueues.delete(campaignId);
     });
   backgroundQueues.set(campaignId, next);
+  return next;
 }
 
-/** Lets the next turn see what the previous turn's archivist stored, without blocking forever. */
-export async function awaitBackgroundWork(campaignId: string): Promise<void> {
-  const pending = backgroundQueues.get(campaignId);
+/**
+ * Updates the scene from a narration or an out-of-character answer, in the background.
+ * Dropped if the message it was read from has been undone by then.
+ */
+export function queueSceneUpdate(campaignId: string, text: string, guardMessageId?: string): void {
+  const task = enqueueBackground(campaignId, "scene", () =>
+    updateSceneFromText(campaignId, text, () => !guardMessageId || messageStillExists(campaignId, guardMessageId))
+  );
+  sceneTasks.set(campaignId, task);
+  void task.finally(() => {
+    if (sceneTasks.get(campaignId) === task) sceneTasks.delete(campaignId);
+  });
+}
+
+/**
+ * Lets the next turn see the scene the previous turn left, without blocking forever.
+ * Only the scene update is awaited: the archivist, chapter summaries and DM notes that are
+ * queued after it keep running in the background and land a turn later at worst.
+ */
+export async function awaitSceneWork(campaignId: string): Promise<void> {
+  const pending = sceneTasks.get(campaignId);
   if (!pending) return;
-  await Promise.race([pending, new Promise<void>((resolve) => setTimeout(resolve, BACKGROUND_WAIT_MS))]);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    pending,
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, SCENE_WAIT_MS);
+    }),
+  ]);
+  if (timer) clearTimeout(timer);
 }
 
 function backgroundConfig() {
@@ -424,6 +453,12 @@ export function runPostTurnFlow(params: {
   const chapter = maybeCloseChapter(campaignId, params.stateChanges);
   const chapterNumber = getCampaignBundle(campaignId)?.chapters.length ?? 0;
 
+  // Scene first: it is what the next turn needs most (where exactly, who is around).
+  queueSceneUpdate(
+    campaignId,
+    `ACCIÓN DEL JUGADOR: ${params.actionText}\n\nNARRACIÓN DEL MASTER:\n${params.narrative}`,
+    params.narrativeMessageId
+  );
   enqueueBackground(campaignId, "archivist", () =>
     runArchivist(campaignId, params.narrativeMessageId, params.actionText, params.narrative)
   );

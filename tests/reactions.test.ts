@@ -245,3 +245,26 @@ test("the DM is told how to refer to the hero, and old saves get nothing", async
   assert.match(genderRule("neutral"), /no marcar/);
   assert.equal(genderRule(undefined), "");
 });
+
+test("the personal quest only grows: steps are added once and ticked by loose text", async () => {
+  const { applyObjectiveChanges, normalizePersonalQuest } = await import("../src/lib/personalQuest");
+  let steps = [{ text: "Averiguar quién está detrás del incendio", done: false }];
+  steps = applyObjectiveChanges(steps, "Seguir al mercenario del fresno negro");
+  steps = applyObjectiveChanges(steps, "seguir al mercenario del fresno negro."); // duplicate, ignored
+  assert.equal(steps.length, 2);
+  steps = applyObjectiveChanges(steps, undefined, "averiguar quien esta detras del incendio");
+  assert.equal(steps[0].done, true);
+  assert.equal(steps[1].done, false);
+
+  assert.equal(normalizePersonalQuest({ title: "Sin verdad", description: "x", firstObjective: "y" }), null);
+  const ok = normalizePersonalQuest({
+    title: "[Personal] La noche del fresno negro",
+    description: "Quieres saber quién quemó tu casa.",
+    firstObjective: "Hablar con el mercenario del emblema",
+    hiddenTruth: "Tu tío Corwin pagó a la compañía.",
+    clues: ["El emblema", "Una carta sellada"],
+    openingScene: "La taberna huele a humo...",
+  });
+  assert.equal(ok?.title, "La noche del fresno negro");
+  assert.match(ok?.secret || "", /Corwin[\s\S]*1\) El emblema/);
+});

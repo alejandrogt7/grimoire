@@ -250,6 +250,8 @@ export const RefereeResponseSchema = z.object({
             objectives: z
               .array(z.object({ text: z.string(), done: z.boolean() }))
               .optional(),
+            addObjective: z.string().optional(),
+            completeObjective: z.string().optional(),
           })
         )
         .optional(),

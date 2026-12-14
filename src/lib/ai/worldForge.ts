@@ -11,6 +11,7 @@ import {
 } from "@/lib/db";
 import { callLLM, extractJsonObject, LLMMessage } from "@/lib/ai/providers";
 import { genderRule } from "@/lib/gender";
+import { describePersonalQuestForDm } from "@/lib/personalQuest";
 import {
   WORLD_SCALE_PROFILES,
   WorldScale,
@@ -80,7 +81,7 @@ function safeParseJson<T>(raw: string): T | null {
   }
 }
 
-async function callForgeJson<T>(
+export async function callForgeJson<T>(
   systemPrompt: string,
   userPrompt: string,
   maxTokens = 2600
@@ -821,6 +822,9 @@ Devuelve SOLO: { "sideQuests": [{ "title": "...", "description": "Premisa y qué
     (l) => l.name.toLowerCase() === startLower
   );
 
+  const personal = bundleBeforeOpening.quests.find((q) => q.personal && q.status === "active");
+  const personalBlock = personal ? describePersonalQuestForDm(personal) : "";
+
   const settings = getSettings();
   try {
     const openingResp = await callLLM({
@@ -832,14 +836,16 @@ Devuelve SOLO: { "sideQuests": [{ "title": "...", "description": "Premisa y qué
           role: "system",
           content: `Eres un Dungeon Master de mesa real de D&D 5e. Escribe en ESPAÑOL y en segunda persona ("Tú...").
 Redacta una escena de apertura inmersiva (2-3 párrafos concretos, sin clichés de IA) en "${campaign.currentLocation}".
+- Sitúa al héroe en UN sitio concreto y con nombre dentro de "${campaign.currentLocation}" (una taberna, un muelle, una plaza); si el gancho inicial menciona un sitio, usa ese.
 - Describe lo que el jugador VE y OYE a su alrededor (${startLoc?.description || ""}).
 - Puedes presentar de forma natural a 1 persona cercana (sin volcar su biografía ni spoilers).
 - PROHIBIDO incluir menús, listas de opciones ni bloques "---ACCIONES---".
+- Si el héroe tiene MISIÓN PERSONAL, la escena termina con su PRIMERA PISTA delante de él (una persona, un objeto o un rumor), sin revelar la verdad oculta.
 - Termina de forma abierta como un DM real devolviendo el control al jugador (ej: "¿Qué decides hacer?").`,
         },
         {
           role: "user",
-          content: `${heroBrief}\n\nLUGAR INICIAL: ${campaign.currentLocation}\nPNJs CERCANOS (opcional mencionar solo si encaja a simple vista):\n${localNpcs.slice(0, 3).map((n) => `- ${n.name} (${n.title}): ${n.statblock?.appearance || n.description}`).join("\n")}\n\nGANCHO INICIAL DEL JUGADOR:\n${bundleBeforeOpening.messages[0]?.content || ""}`,
+          content: `${heroBrief}\n\nLUGAR INICIAL: ${campaign.currentLocation}\nPNJs CERCANOS (opcional mencionar solo si encaja a simple vista):\n${localNpcs.slice(0, 3).map((n) => `- ${n.name} (${n.title}): ${n.statblock?.appearance || n.description}`).join("\n")}\n\nGANCHO INICIAL DEL JUGADOR:\n${bundleBeforeOpening.messages[0]?.content || ""}${personalBlock ? `\n\nMISIÓN PERSONAL DEL HÉROE:\n${personalBlock}` : ""}`,
         },
       ],
     });

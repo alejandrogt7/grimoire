@@ -335,10 +335,51 @@ export function RichChronicleText({
       )
     );
 
+  const renderInline = (line: string, pIdx: number | string) =>
+    line.split(/(\*\*[^*]+\*\*|\*[^*]+\*)/g).map((tok, tIdx) => {
+      if (tok.startsWith("**") && tok.endsWith("**")) {
+        return (
+          <strong key={tIdx} className="font-semibold text-amber-100">
+            {renderWithEntities(tok.slice(2, -2), `p${pIdx}-b${tIdx}`)}
+          </strong>
+        );
+      }
+      if (tok.startsWith("*") && tok.endsWith("*")) {
+        return (
+          <em key={tIdx} className="italic text-stone-300">
+            {renderWithEntities(tok.slice(1, -1), `p${pIdx}-i${tIdx}`)}
+          </em>
+        );
+      }
+      return <React.Fragment key={tIdx}>{renderWithEntities(tok, `p${pIdx}-n${tIdx}`)}</React.Fragment>;
+    });
+
+  const LIST_ITEM = /^\s*(?:[-•*]|\d+[.)])\s+/;
   const paragraphs = stripEmoji(text).split(/\n\n+/);
   return (
     <>
       {paragraphs.map((p, pIdx) => {
+        // A paragraph with list lines ("- 4 marineros", "1. Balthazar") keeps them as a list.
+        const lines = p.split(/\n/).filter((l) => l.trim());
+        if (lines.length > 1 && lines.some((l) => LIST_ITEM.test(l))) {
+          const lead = lines.filter((l) => !LIST_ITEM.test(l));
+          const items = lines.filter((l) => LIST_ITEM.test(l));
+          return (
+            <div key={pIdx} className={pIdx > 0 ? "mt-3" : ""}>
+              {lead.map((l, i) => (
+                <p key={`l${i}`}>{renderInline(l, `${pIdx}l${i}`)}</p>
+              ))}
+              <ul className="mt-1 space-y-0.5">
+                {items.map((l, i) => (
+                  <li key={i} className="flex gap-2">
+                    <span className="text-stone-500">·</span>
+                    <span>{renderInline(l.replace(LIST_ITEM, ""), `${pIdx}i${i}`)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          );
+        }
         const tokens = p.split(/(\*\*[^*]+\*\*|\*[^*]+\*)/g);
         return (
           <p key={pIdx} className={pIdx > 0 ? "mt-3" : ""}>

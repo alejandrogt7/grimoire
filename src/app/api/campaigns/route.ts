@@ -5,6 +5,7 @@ import {
   getCampaignBundle,
   listCampaigns,
   upsertLocation,
+  upsertQuest,
 } from "@/lib/db";
 import {
   buildForgottenRealmsCanonBible,
@@ -22,6 +23,8 @@ import {
   SkillKey,
 } from "@/types/game";
 import { genderRule } from "@/lib/gender";
+import { forgePersonalQuest } from "@/lib/ai/personalQuest";
+import { queueSceneUpdate } from "@/lib/ai/campaignFlow";
 
 export async function GET() {
   try {
@@ -139,9 +142,22 @@ export async function POST(req: NextRequest) {
       preset?.openingHook ||
       "La noche cae sobre el camino mientras te preparas para dar tu primer paso.";
 
-    const openingMessage = `**${startingLocation}** — *Día 1, Anochecer*\n\n${openingHook}\n\nEres **${character.name}** (${character.race} ${character.className}, ${character.alignment}). ¿Cuál es tu primer movimiento?`;
-
     const isForgottenRealms = body.settingPresetId === "forgotten_realms";
+    const startTime = isForgottenRealms ? "1494 CV · 1 de Tarsakh, Anochecer" : "Día 1 — Anochecer";
+
+    // The hero's own quest, from their backstory: a goal from turn one and a first lead in the opening scene.
+    const personalQuest = await forgePersonalQuest(character, {
+      setting: settingName,
+      worldSummary,
+      startingLocation,
+      tone: body.tone || preset?.tone || "grimdark",
+      openingHook,
+    });
+
+    // With the deep forge, its own opening scene (phase 5) carries the first lead; keep the first message short.
+    const openingMessage = body.deepForge
+      ? `**${startingLocation}** — *${startTime}*\n\n${openingHook}`
+      : `**${startingLocation}** — *${startTime}*\n\n${personalQuest.openingScene}`;
     const initialDmNotes = isForgottenRealms
       ? `${buildForgottenRealmsCanonBible()}\n\nPersonaje: ${character.name} (${character.alignment}). ${genderRule(character.gender)} Trasfondo: ${character.backstory || bg.description}`
       : `Inicio de campaña. Personaje: ${character.name} (${character.alignment}). ${genderRule(character.gender)} Trasfondo: ${character.backstory || bg.description}`;
@@ -156,12 +172,25 @@ export async function POST(req: NextRequest) {
         contentRating: body.contentRating || "mature_dark",
         worldSummary,
         currentLocation: startingLocation,
-        inWorldTime: isForgottenRealms ? "1494 CV · 1 de Tarsakh, Anochecer" : "Día 1 — Anochecer",
+        inWorldTime: startTime,
         dmNotes: initialDmNotes,
       },
       character,
       openingMessage,
     });
+
+    // Read the opening scene into the scene state now, so the first action and OOC questions already know it.
+    if (!body.deepForge) queueSceneUpdate(campaignId, openingMessage);
+
+    upsertQuest(campaignId, {
+      title: personalQuest.title,
+      status: "active",
+      description: personalQuest.description,
+      objectives: [{ text: personalQuest.firstObjective, done: false }],
+      personal: true,
+      secret: personalQuest.secret,
+    });
+    bundle = getCampaignBundle(campaignId) || bundle;
 
     // If Forgotten Realms is selected, immediately seed ALL 10 canonical cities of Faerûn!
     if (isForgottenRealms) {
@@ -202,6 +231,8 @@ export async function POST(req: NextRequest) {
               },
               body.worldScale || "medium"
             );
+            const opening = [...forgedBundle.messages].reverse().find((m) => m.role === "assistant");
+            if (opening) queueSceneUpdate(campaignId, opening.content);
             send("done", { bundle: forgedBundle });
           } catch (err) {
             send("error", {

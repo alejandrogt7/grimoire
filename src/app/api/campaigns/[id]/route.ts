@@ -14,6 +14,7 @@ import {
   upsertClock,
   upsertCompanion,
   upsertNpc,
+  upsertQuest,
 } from "@/lib/db";
 import { buildExtractiveChapterSummary } from "@/lib/memory";
 import {
@@ -25,6 +26,7 @@ import {
   rollFormula,
 } from "@/lib/rules";
 import { simulateWorldTick } from "@/lib/simulation";
+import { forgePersonalQuest } from "@/lib/ai/personalQuest";
 import {
   AbilityKey,
   ActionEconomy,
@@ -80,7 +82,8 @@ export async function PATCH(
       | "buy_item"
       | "sell_item"
       | "level_up"
-      | "set_gender";
+      | "set_gender"
+      | "ensure_personal_quest";
     gender?: CharacterGender;
     itemId?: string;
     itemName?: string;
@@ -103,7 +106,32 @@ export async function PATCH(
     pip?: keyof ActionEconomy;
   };
 
-  if (body.action === "set_gender" && body.gender && ["female", "male", "neutral"].includes(body.gender)) {
+  if (body.action === "ensure_personal_quest") {
+    // Older games were created without the hero's own quest: forge it once from their backstory.
+    if (!bundle.quests.some((q) => q.personal)) {
+      const draft = await forgePersonalQuest(bundle.character, {
+        setting: bundle.campaign.setting,
+        worldSummary: bundle.campaign.worldSummary,
+        startingLocation: bundle.campaign.currentLocation,
+        tone: bundle.campaign.tone,
+        openingHook: "",
+      });
+      // A second request may have finished while the model was writing.
+      if (!(getCampaignBundle(id)?.quests || []).some((q) => q.personal)) {
+        upsertQuest(id, {
+          title: draft.title,
+          status: "active",
+          description: draft.description,
+          objectives: [{ text: draft.firstObjective, done: false }],
+          personal: true,
+          secret: draft.secret,
+        });
+        addMessage(id, "system", `Tu historia te da un propósito: **${draft.title}**. ${draft.firstObjective.replace(/[.\s]+$/, "")}.`, {
+          stateChanges: [`Misión personal: ${draft.title}`],
+        });
+      }
+    }
+  } else if (body.action === "set_gender" && body.gender && ["female", "male", "neutral"].includes(body.gender)) {
     saveCharacter({ ...bundle.character, gender: body.gender });
   } else if (body.action === "toggle_equip" && body.itemId) {
     const nextChar = structuredClone(bundle.character);

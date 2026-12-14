@@ -100,7 +100,7 @@ test("buildInformationFogNpcSection separates present vs distant NPCs and resolv
   const farNpc = makeNpc({ id: "npc-2", name: "Lord Corvus", location: "Valdoria" });
 
   const section = buildInformationFogNpcSection([localNpc, farNpc], "Villa Ceniza");
-  assert.ok(section.includes("[PRESENTES O EN LA ZONA ACTUAL"));
+  assert.ok(section.includes("[EN ESTA ZONA PERO FUERA DE LA ESCENA"));
   assert.ok(section.includes("[EN OTRAS UBICACIONES — NIEBLA DE INFORMACIÓN"));
 
   const stats = resolveEnemyStatblockFromNpc("Capitán Varek", [localNpc, farNpc]);

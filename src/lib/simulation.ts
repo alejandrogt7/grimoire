@@ -2,8 +2,10 @@ import {
   Combatant,
   LocationRecord,
   NpcRecord,
+  SceneState,
   ThreatClock,
 } from "@/types/game";
+import { matchNpc, norm as sceneNorm, sceneNames } from "./scene";
 
 export interface SettlementModifiers {
   priceMultiplier: number; // e.g. 0.9, 1.0, 1.25
@@ -233,34 +235,84 @@ export function simulateWorldTick(params: {
   };
 }
 
+/** How the hero feels about someone, in words a player can read. */
+function relationWords(n: NpcRecord): string {
+  const parts: string[] = [];
+  if (n.trust >= 40) parts.push("confía en ti");
+  else if (n.trust <= -30) parts.push("desconfía de ti");
+  if ((n.affection ?? 0) >= 50) parts.push("te aprecia");
+  if (n.fear >= 50) parts.push("te teme");
+  if (n.respect >= 40) parts.push("te respeta");
+  else if (n.respect <= -30) parts.push("te desprecia");
+  return parts.join(", ");
+}
+
+function isHere(n: NpcRecord, currentLocation: string): boolean {
+  const a = sceneNorm(n.location || "");
+  const b = sceneNorm(currentLocation);
+  const bBase = sceneNorm(currentLocation.split("(")[0]);
+  return Boolean(a) && (a === b || a.includes(bBase) || b.includes(a));
+}
+
+/**
+ * The people block of every prompt, with information fog:
+ * - DM view: full cards ONLY for who is in the scene right now (or named by the player); everyone else in
+ *   the settlement is a one-liner marked known/unknown to the hero, and the rest of the world is far away.
+ * - Player view (out of character): only people the hero has met, without secrets, agendas or stats.
+ */
 export function buildInformationFogNpcSection(
   npcs: NpcRecord[],
   currentLocation: string,
-  queryHint = ""
+  queryHint = "",
+  scene: SceneState | null = null,
+  audience: "dm" | "player" = "dm"
 ): string {
-  if (npcs.length === 0) return "Ninguno registrado aún.";
+  if (npcs.length === 0) return audience === "dm" ? "Ninguno registrado aún." : "Aún no conoces a nadie por su nombre.";
 
-  const locLower = currentLocation.toLowerCase();
-  const queryLower = queryHint.toLowerCase();
-  const present: NpcRecord[] = [];
+  const refs = npcs.map((n) => ({ name: n.name, discovered: n.statblock?.discovered !== false }));
+  const inSceneNames = new Set(
+    sceneNames(scene)
+      .map((nm) => matchNpc(nm, refs)?.name)
+      .filter((nm): nm is string => Boolean(nm))
+  );
+  const queryLower = sceneNorm(queryHint);
+  const mentioned = (n: NpcRecord) =>
+    Boolean(queryLower) &&
+    n.name
+      .split(/\s+/)
+      .map(sceneNorm)
+      .filter((p) => p.length >= 4)
+      .some((p) => ` ${queryLower} `.includes(` ${p} `));
+  const known = (n: NpcRecord) => n.statblock?.discovered !== false;
+
+  if (audience === "player") {
+    const met = npcs.filter(known);
+    if (!met.length) return "Aún no conoces a nadie por su nombre.";
+    return met
+      .sort((a, b) => Number(inSceneNames.has(b.name)) - Number(inSceneNames.has(a.name)))
+      .slice(0, 25)
+      .map((n) => {
+        const where = inSceneNames.has(n.name) ? "aquí, en la escena" : n.location ? `visto por última vez en ${n.location}` : "paradero desconocido";
+        const rel = relationWords(n);
+        return `- ${n.name} (${n.title}${n.status === "dead" ? ", muerto" : ""}) — ${where}${rel ? `; ${rel}` : ""}`;
+      })
+      .join("\n");
+  }
+
+  const scenePeople: NpcRecord[] = [];
+  const named: NpcRecord[] = [];
+  const area: NpcRecord[] = [];
   const distantPool: Array<{ npc: NpcRecord; priority: number }> = [];
 
   for (const n of npcs) {
-    const nLoc = (n.location || "").toLowerCase();
-    if (!nLoc || nLoc === locLower || locLower.includes(nLoc) || nLoc.includes(locLower)) {
-      present.push(n);
-    } else {
-      // Score distant NPCs so mentioned, dead, discovered, or major plot NPCs NEVER vanish in 100+ NPC worlds
+    if (inSceneNames.has(n.name)) scenePeople.push(n);
+    else if (mentioned(n)) named.push(n);
+    else if (isHere(n, currentLocation)) area.push(n);
+    else {
+      // Score distant NPCs so dead, met or major plot NPCs never vanish in 100+ NPC worlds.
       let priority = 0;
-      const nameParts = n.name
-        .toLowerCase()
-        .split(/\s+/)
-        .filter((p) => p.length >= 3);
-      if (queryLower && nameParts.some((p) => queryLower.includes(p))) {
-        priority += 100;
-      }
       if (n.status === "dead") priority += 40;
-      if (n.statblock?.discovered !== false) priority += 25;
+      if (known(n)) priority += 25;
       if (n.memories && n.memories.length > 0) priority += 20;
       if (n.statblock?.archetype === "antagonist") priority += 18;
       if (n.statblock?.archetype === "faction_leader") priority += 12;
@@ -269,10 +321,8 @@ export function buildInformationFogNpcSection(
     }
   }
 
-  const distant = distantPool
-    .sort((a, b) => b.priority - a.priority)
-    .slice(0, 12)
-    .map((x) => x.npc);
+  const knowTag = (n: NpcRecord) =>
+    known(n) ? "" : " [el héroe NO sabe su nombre: preséntalo por su aspecto u oficio hasta que se presente]";
 
   const formatNpc = (n: NpcRecord) => {
     const mems = n.memories?.length
@@ -288,37 +338,46 @@ export function buildInformationFogNpcSection(
           : `, Bolsillos reales: [VACÍOS — nada de valor]`
         : "";
     const recruitStr = n.statblock?.recruitable ? ", Posible compañero" : "";
-    const personalityStr = n.statblock?.personality
-      ? ` | Personalidad: ${n.statblock.personality}`
-      : "";
-    const likesStr = n.statblock?.likes?.length
-      ? ` | Le gusta: ${n.statblock.likes.join(", ")}`
-      : "";
-    const dislikesStr = n.statblock?.dislikes?.length
-      ? ` | Detesta: ${n.statblock.dislikes.join(", ")}`
-      : "";
+    const appearanceStr = n.statblock?.appearance ? ` | Aspecto: ${n.statblock.appearance}` : "";
+    const personalityStr = n.statblock?.personality ? ` | Personalidad: ${n.statblock.personality}` : "";
+    const likesStr = n.statblock?.likes?.length ? ` | Le gusta: ${n.statblock.likes.join(", ")}` : "";
+    const dislikesStr = n.statblock?.dislikes?.length ? ` | Detesta: ${n.statblock.dislikes.join(", ")}` : "";
     const sb = n.statblock
       ? ` [Ficha: PG ${n.statblock.currentHp}/${n.statblock.maxHp}, CA ${n.statblock.ac}, Atq +${n.statblock.attackBonus} ${n.statblock.damageDice}${pocketsStr}${recruitStr}]`
       : "";
-    return `- ${n.name} (${n.title}, estado: ${n.status}, lugar: ${n.location || "?"} | Amor/Afecto: ${n.affection ?? 0}/100, Lealtad: ${n.trust}, Respeto: ${n.respect}, Miedo: ${n.fear})${sb}: ${n.description}${personalityStr}${likesStr}${dislikesStr}${n.agenda ? ` | Agenda: ${n.agenda}` : ""}${mems}${n.secrets ? ` [SECRETO DM: ${n.secrets}]` : ""}`;
+    return `- ${n.name} (${n.title}, estado: ${n.status}, lugar: ${n.location || "?"} | Amor/Afecto: ${n.affection ?? 0}/100, Lealtad: ${n.trust}, Respeto: ${n.respect}, Miedo: ${n.fear})${knowTag(n)}${sb}: ${n.description}${appearanceStr}${personalityStr}${likesStr}${dislikesStr}${n.agenda ? ` | Agenda: ${n.agenda}` : ""}${mems}${n.secrets ? ` [SECRETO DM: ${n.secrets}]` : ""}`;
   };
+
+  const formatAreaNpc = (n: NpcRecord) =>
+    `- ${n.name} (${n.title}${n.location ? `, ${n.location}` : ""}${n.status === "dead" ? ", MUERTO" : ""})${known(n) ? " [conocido]" : " [DESCONOCIDO para el héroe]"}${n.agenda ? `: ${n.agenda.slice(0, 120)}` : ""}`;
 
   const formatDistantNpc = (n: NpcRecord) => {
     const statusTag = n.status === "dead" ? "MUERTO (no resucitar)" : n.status;
     const mem = n.memories?.length ? ` · Último recuerdo: "${n.memories[n.memories.length - 1].summary}"` : "";
-    return `- ${n.name} (${n.title}, en ${n.location || "?"}, ${statusTag})${mem}`;
+    return `- ${n.name} (${n.title}, en ${n.location || "?"}, ${statusTag}${known(n) ? "" : ", desconocido para el héroe"})${mem}`;
   };
 
   const blocks: string[] = [];
-  if (present.length) {
+  blocks.push(
+    scenePeople.length
+      ? `[EN LA ESCENA AHORA — pueden actuar y hablar]:\n${scenePeople.map(formatNpc).join("\n")}`
+      : "[EN LA ESCENA AHORA]: ningún PNJ con nombre registrado (puede haber gente anónima: ver ESCENA ACTUAL)."
+  );
+  if (named.length) {
+    blocks.push(`[MENCIONADOS POR EL JUGADOR — NO están aquí salvo que la escena lo diga]:\n${named.slice(0, 4).map(formatNpc).join("\n")}`);
+  }
+  if (area.length) {
+    const shown = area.slice(0, 20);
     blocks.push(
-      `[PRESENTES O EN LA ZONA ACTUAL — pueden reaccionar a lo que ocurra aquí]:\n${present.map(formatNpc).join("\n")}`
+      `[EN ESTA ZONA PERO FUERA DE LA ESCENA — NO están aquí; solo aparecen si el héroe va a su sitio o la historia los trae, y si son DESCONOCIDOS no digas su nombre]:\n${shown.map(formatAreaNpc).join("\n")}${area.length > shown.length ? `\n… y ${area.length - shown.length} más` : ""}`
     );
   }
+  const distant = distantPool
+    .sort((a, b) => b.priority - a.priority)
+    .slice(0, 12)
+    .map((x) => x.npc);
   if (distant.length) {
-    blocks.push(
-      `[EN OTRAS UBICACIONES — NIEBLA DE INFORMACIÓN: NO saben lo que pasa aquí]:\n${distant.map(formatDistantNpc).join("\n")}`
-    );
+    blocks.push(`[EN OTRAS UBICACIONES — NIEBLA DE INFORMACIÓN: NO saben lo que pasa aquí]:\n${distant.map(formatDistantNpc).join("\n")}`);
   }
   return blocks.join("\n\n");
 }

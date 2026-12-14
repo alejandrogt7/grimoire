@@ -66,11 +66,13 @@ import { applyRefereeStateUpdate, discoverMentionedEntities } from "./stateUpdat
 import { detectSceneEnemies } from "./sceneEnemies";
 import { buildEnemyStatBlock } from "../bestiary";
 import {
-  awaitBackgroundWork,
+  awaitSceneWork,
   formatDirectivesBlock,
   getPendingDirectives,
+  queueSceneUpdate,
   runPostTurnFlow,
 } from "./campaignFlow";
+import { ensureScene } from "./sceneKeeper";
 
 export { detectHostileAttackIntent };
 
@@ -902,11 +904,26 @@ export async function processOocMessage(params: {
   question: string;
   callbacks?: StreamCallbacks;
 }): Promise<TurnOutcome> {
+  // The answer must see the scene the last narration left, so wait for (or build) it first.
+  await awaitSceneWork(params.campaignId);
+  await ensureScene(params.campaignId);
   const bundle = getCampaignBundle(params.campaignId);
   if (!bundle) throw new Error("Campaña no encontrada.");
 
   const settings = getSettings();
-  const snapshot = buildWorldSnapshot(bundle, params.question);
+  // Player view: no secrets, no hidden plots, no names the hero has not learnt.
+  const snapshot = buildWorldSnapshot(bundle, params.question, { audience: "player" });
+  const recentStory = bundle.messages
+    .filter((m) => m.role === "user" || m.role === "assistant")
+    .filter((m) => !m.content.trim().startsWith("/ooc"))
+    .slice(-6)
+    .map((m) => `${m.role === "user" ? "JUGADOR" : "MASTER"}: ${m.content.length > 1500 ? `…${m.content.slice(-1500)}` : m.content}`)
+    .join("\n\n");
+  const earlierOoc = bundle.messages
+    .filter((m) => (m.role === "user" && m.content.trim().startsWith("/ooc")) || m.content.startsWith("**[OOC Master]**"))
+    .slice(-6)
+    .map((m) => (m.role === "user" ? `P: ${m.content.replace(/^\/ooc\s*/, "")}` : `R: ${m.content.replace("**[OOC Master]** ", "")}`))
+    .join("\n");
   // Out-of-character questions are often about rules or lore: give the DM both shelves
   const oocRules = buildLibraryContext({ query: params.question, kind: "rules", budget: 2600, limit: 4 });
   const oocLore = buildLibraryContext({ query: params.question, kind: "lore", budget: 1600, limit: 2 });
@@ -918,13 +935,20 @@ export async function processOocMessage(params: {
   const messages: LLMMessage[] = [
     {
       role: "system",
-      content: `Eres el Dungeon Master hablando FUERA DE PERSONAJE (OOC) con el jugador.
-Responde en ${settings.uiLanguage === "en" ? "inglés" : "español"} de forma clara, breve y útil sobre reglas, detalles de la escena, iluminación, distancias, tono o dirección de la campaña.
-NO avances la escena ni tires dados ni modifiques el mundo; solo aclara dudas o confirma ajustes narrativos que te pida el jugador.
-
-${snapshot}${oocLibrary ? `\n\n${oocLibrary}` : ""}`,
+      content: `Eres el Dungeon Master respondiendo FUERA DE PERSONAJE (OOC) a una pregunta del jugador. Responde en ${settings.uiLanguage === "en" ? "inglés" : "español"}, claro y breve (1 a 4 frases; lista solo si preguntan por varias cosas).
+CÓMO RESPONDER:
+- Responde desde lo que el personaje percibe o sabe AHORA: manda la "ESCENA ACTUAL" y la narración reciente. Lo que no está en la escena no está aquí.
+- Si pregunta quién hay cerca: nombra a TODOS los de "Presentes ahora", descritos como los vería su personaje (oficio, aspecto, actitud). Usa un nombre propio SOLO si aparece en "PERSONAS QUE CONOCES". Nunca enumeres gente de otras partes de la ciudad.
+- Si pregunta por algo que la escena no fija (¿hay un guardia cerca?, ¿hay nobles?, ¿hay una salida trasera?), decide como un buen Master lo verosímil en ese sitio y a esa hora (una taberna de los muelles de noche no está llena de nobles; por una calle principal patrulla la guardia), dilo concreto y mantenlo: desde ahora queda establecido.
+- No contradigas la narración ni tus aclaraciones anteriores.
+- Si es una duda de reglas, contesta con las reglas de D&D 5e (usa los fragmentos del manual si vienen).
+- No avances la escena, no tires dados, no hagas actuar a nadie y no decidas por el personaje.
+- NUNCA reveles secretos (verdades ocultas, intenciones, nombres que el personaje no sabe, tramas no descubiertas). Si te lo piden, di que eso se descubre jugando.`,
     },
-    { role: "user", content: params.question },
+    {
+      role: "user",
+      content: `${snapshot}${recentStory ? `\n\n=== NARRACIÓN RECIENTE ===\n${recentStory}` : ""}${earlierOoc ? `\n\n=== ACLARACIONES OOC ANTERIORES (no las contradigas) ===\n${earlierOoc}` : ""}${oocLibrary ? `\n\n${oocLibrary}` : ""}\n\n=== PREGUNTA DEL JUGADOR (fuera de personaje) ===\n${params.question}`,
+    },
   ];
 
   const resp = params.callbacks?.onToken
@@ -935,10 +959,16 @@ ${snapshot}${oocLibrary ? `\n\n${oocLibrary}` : ""}`,
     : await callLLM({ config: settings.narrator, settings, messages, jsonMode: false });
 
   const oocSources = [...oocRules.hits, ...oocLore.hits].map(citeHit);
-  addMessage(params.campaignId, "system", `**[OOC Master]** ${resp.text}`, {
+  const answer = addMessage(params.campaignId, "system", `**[OOC Master]** ${resp.text}`, {
     modelUsed: `${resp.provider}:${resp.model}`,
     sources: oocSources.length ? oocSources : undefined,
   });
+  // Whatever the DM just settled ("two guards at the door") becomes part of the scene.
+  queueSceneUpdate(
+    params.campaignId,
+    `PREGUNTA DEL JUGADOR (fuera de personaje): ${params.question}\nRESPUESTA DEL MASTER: ${resp.text}`,
+    answer.id
+  );
 
   return {
     status: "completed",
@@ -1029,8 +1059,9 @@ export async function processPlayerAction(params: {
   skipRollCheck?: boolean;
   callbacks?: StreamCallbacks;
 }): Promise<TurnOutcome> {
-  // Let the previous turn's archivist finish so this turn sees the NPCs/quests it stored.
-  await awaitBackgroundWork(params.campaignId);
+  // Let the previous turn's scene update land so this turn starts from the right place and people.
+  await awaitSceneWork(params.campaignId);
+  await ensureScene(params.campaignId);
   const bundle = getCampaignBundle(params.campaignId);
   if (!bundle) throw new Error("Campaña no encontrada.");
 

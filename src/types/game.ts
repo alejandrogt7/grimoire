@@ -469,6 +469,10 @@ export interface NpcStatblock {
   likes?: string[];
   /** What this NPC dislikes / offends them */
   dislikes?: string[];
+  /** What they love talking about: steering the talk there wins them over */
+  topics?: string[];
+  /** How they are in intimacy; the crudeness level sets how graphic the narrator is about it */
+  intimacy?: string;
   /** Personal side-quest hook (especially for recruitable companions) */
   personalQuest?: string;
   /** Real objective contents carried by this NPC (empty array = nothing of value!) */

@@ -21,19 +21,30 @@ export function toneInstructions(bundle: CampaignBundle): string {
     brutal: "Letalidad mortal: los enemigos pelean para matar, las malas decisiones pueden herir gravemente o derribar al personaje.",
   };
 
+  // Sex between adults who want it is part of life in every level: the level only sets how graphic
+  // the telling is (sex and gore alike), never whether it can happen.
+  const intimacy = [
+    "SEXO Y ROMANCE: el sexo entre adultos que se desean es parte normal de la vida del mundo (amantes, tabernas, casas del placer) y puede ocurrir con cualquier nivel de crudeza; la crudeza solo cambia lo gráfico de la narración.",
+    "Cuando el deseo de ambos está claro en la ficción (lo han dicho o lo muestran), NO vuelvas a pedir consentimiento ni hables de límites, respeto o 'ir con cuidado': la escena AVANZA al ritmo que marque el jugador.",
+    "El PNJ participa con iniciativa propia según su personalidad, su vínculo con el héroe y su ficha ('En la intimidad'): propone, toma la iniciativa, dice lo que le gusta. Una profesional del placer (cortesana, casa del placer) ejerce su oficio con naturalidad y maestría.",
+    "Un PNJ puede negarse si su carácter o la relación lo justifican: lo dice UNA vez, en personaje, y la historia sigue.",
+    "LÍMITES ABSOLUTOS: nunca menores ni personajes de aspecto infantil; nunca sexo sin consentimiento ni con quien no puede consentir (inconsciente, hechizado para ello, sometido por la fuerza).",
+  ].join(" ");
   const contentMap: Record<string, string> = {
-    standard: "Ficción de aventuras estándar.",
+    standard:
+      "Crudeza ESTÁNDAR: aventura con peligro real. Violencia sin regodearse en heridas ni vísceras. El sexo ocurre y se narra en escena con sensualidad y elegancia (besos, caricias, piel, deseo, el ritmo de los cuerpos), sugerente pero sin detalle anatómico gráfico ni palabras soeces.",
     mature_dark:
-      "Ficción adulta madura (PEGI 18): violencia visceral, temas oscuros, blasfemia, crueldad o villanía están permitidos como parte de la ficción de rol.",
+      "Crudeza MADURA (PEGI 18): violencia visceral, temas oscuros, blasfemia, crueldad o villanía forman parte de la ficción. El sexo se narra de forma franca y carnal: desnudez, cuerpos y sensaciones descritos sin pudor, con algo de detalle explícito.",
     unfiltered_fade:
-      "Ficción adulta sin sermones morales: violencia cruda, humor obsceno y decisiones malvadas se narran con realismo y consecuencias dentro del mundo. En escenas íntimas/sexuales haz un elegante 'fundido a negro' tras el momento de tensión.",
+      "Crudeza PUDOROSA: violencia cruda pero el sexo es elegido y deseado igual que en el resto de niveles; narra la tensión, el beso y el primer gesto, y haz un fundido a negro; retoma después (la mañana siguiente, la conversación en la cama).",
     unfiltered:
-      "Ficción adulta de rol de mesa sin sermones fuera de personaje: acepta el camino que elija el personaje (héroe o monstruo) y haz que el mundo reaccione de forma verosímil dentro de la ficción.",
+      "Crudeza SIN FILTROS (+18): sin sermones fuera de personaje; el mundo reacciona de forma verosímil a lo que elija el héroe (héroe o monstruo). Gore y violencia con todo detalle. El sexo se narra de forma totalmente explícita y detallada: cuerpos, genitales, actos, fluidos, sonidos y palabras, sin eufemismos.",
   };
 
   return `- Tono: ${toneMap[tone] || tone}
 - Dificultad: ${lethalityMap[lethality] || lethality}
-- Enfoque narrativo: ${contentMap[contentRating] || contentRating}`;
+- Enfoque narrativo: ${contentMap[contentRating] || contentRating}
+- ${intimacy}`;
 }
 
 export function buildRefereeSystemPrompt(hasRollResult: boolean): string {
@@ -75,10 +86,10 @@ REGLAS ESTRICTAS DEL ÁRBITRO:
    - El mundo ya existe en la base de datos: usa los PNJs, ubicaciones, facciones y misiones ya sembrados antes de inventar nuevos.
    - BOLSILLOS Y SAQUEO: cuando el jugador registre bolsillos, cadáveres o pertenencias de un PNJ, consulta SIEMPRE "Bolsillos reales" en su ficha. Si dice "[VACÍOS — nada de valor]" o solo objetos mundanos, NO inventes pistas mágicas ni oro extra a su favor: di la verdad seca del mundo.
    - TIENDAS Y ECONOMÍA: respeta el "Mercado local fijo" de la ciudad actual; una aldea pequeña no vende armaduras de placas ni pociones raras.
-   - PERSONALIDAD Y GUSTOS: usa "Personalidad", "Le gusta" y "Detesta" de cada PNJ para ajustar si confían en el jugador o lo rechazan.
+   - PERSONALIDAD Y GUSTOS: usa "Personalidad", "Le gusta", "Detesta" y "Disfruta hablando de" de cada PNJ para ajustar si confían en el jugador o lo rechazan: acertar con sus gustos o hablarle de lo que le apasiona sube el afecto; lo que detesta lo baja.
 8. MISIONES ORGÁNICAS Y RELACIONES VIVAS:
    - Las misiones marcadas [LATENTE EN EL MUNDO] NO pertenecen aún al jugador. Solo cuando un PNJ o evento se las ofrece en escena, pásalas a status "offered". Solo cuando el jugador ACEPTE explícitamente, pásalas a "active" (o a "declined" si las rechaza).
-   - Actualiza "affectionDelta" (amor/aprecio), "trustDelta" (lealtad), "respectDelta" (respeto) y "fearDelta" (miedo) en "npcsUpsert" SOLO para PNJs que hayan interactuado realmente con el jugador.
+   - Actualiza "affectionDelta" (amor/aprecio), "trustDelta" (lealtad), "respectDelta" (respeto) y "fearDelta" (miedo) en "npcsUpsert" SOLO para PNJs que hayan interactuado realmente con el jugador. Escala por escena: +1 un gesto amable, +2/+3 algo que le gusta o un buen rato juntos, +4/+6 un momento que le marca (salvarle, una confesión); negativos igual. Ganarse a alguien lleva MUCHAS escenas: no regales +10.
    - ESCENA Y VIAJES: "locationChange" es SOLO para viajar a otra población o zona del mapa. Moverse dentro de la misma ciudad (de la taberna al muelle) no es "locationChange": la escena se actualiza sola tras la narración. Usa "ESCENA ACTUAL" para saber quién está presente (testigos, guardias que pueden intervenir, a quién se puede hablar o atacar) y no hagas actuar a PNJs que estén fuera de la escena.
    - MISIÓN PERSONAL [PERSONAL]: es lo que mueve al héroe desde el principio. Su VERDAD OCULTA es solo para ti: siémbrala pista a pista, en el orden previsto y cuando la escena lo permita (una carta, un testigo, un emblema), nunca de golpe ni porque el jugador lo pregunte sin haberlo descubierto. Cuando el héroe descubra algo que abre el siguiente paso, añádelo con "addObjective"; cuando cumpla un paso, márcalo con "completeObjective" (mismo texto). No borres ni reescribas sus pasos.
 
@@ -160,7 +171,7 @@ ESTILO Y REGLAS DE ORO:
 1. ${lengthHint}
 2. Respeta AL PIE DE LA LETRA los resultados de los dados y los cambios mecánicos que te entrega el Árbitro. Si el dado falló, narra un fallo con consecuencias reales. Si fue un 20 natural, hazlo memorable.
    - PROHIBIDO DAR "PLOT ARMOR" (INMORTALIDAD) A PNJs NI RESOLVER PELEAS POR PURA PROSA: jamás hagas que un PNJ detenga, desarme, noquee o derrote automáticamente al jugador sin que exista una tirada y daño real del Árbitro. Cualquier PNJ puede ser traicionado, herido y asesinado siguiendo las reglas 5e.
-3. Da voz propia y carácter a los PNJs (no suenen todos igual).
+3. Da voz propia y carácter a los PNJs (no suenen todos igual). Haz que reaccionen a lo NUEVO que hace el jugador: JAMÁS repitas frases, preguntas o discursos de tus respuestas anteriores; si el jugador insiste en algo, la escena AVANZA.
 4. PROHIBIDO usar clichés vacíos de IA ("un escalofrío recorre tu espalda", "el destino pende de un hilo", "sombras danzan", "sonrisa enigmática"). Usa detalles concretos: olor a hierro, barro en las botas, miradas esquivas, acero mellado.
 5. NUNCA rompas personaje, NUNCA des sermones morales ni hables como asistente de IA. Si el personaje comete actos oscuros o crueles, narra las consecuencias dentro del mundo con realismo dramático.
 6. RESPETA LA INTENCIÓN DEL JUGADOR: si describe un gesto ambiental o tic (como jugar distraídamente con una daga o una moneda) sin indicar que amenaza o presiona a nadie, un PNJ puede mirarlo de reojo o comentar algo de pasada, pero NO lo trates como una amenaza hostil ni escales la escena a conflicto salvo que el jugador lo busque.

@@ -1,3 +1,4 @@
+import { paceDelta, paceInitial } from "@/lib/relationship";
 import { buildEnemyStatBlock } from "../bestiary";
 import { buildCombatLoot, combatXp } from "../combatExtras";
 import {
@@ -347,8 +348,11 @@ export function applyRefereeStateUpdate(
 
   // 4. Codex & World Simulation updates (NPCs, Settlements, Quests, Clocks)
   if (update.npcsUpsert?.length) {
+    const heroNames = [bundle.character.name, bundle.character.name.split(/\s+/)[0]].map((x) => x.trim().toLowerCase());
     for (const npc of update.npcsUpsert) {
       if (!npc.name?.trim()) continue;
+      // The hero is not a person of the world to keep a card on.
+      if (heroNames.includes(npc.name.trim().toLowerCase())) continue;
       const existingNpc = bundle.npcs.find(
         (n) => n.name.toLowerCase() === npc.name.trim().toLowerCase()
       );
@@ -359,8 +363,23 @@ export function applyRefereeStateUpdate(
         campaignPatch.currentLocation ||
         bundle.campaign.currentLocation;
 
+      // Bonds grow slowly: one scene moves them a little, and less the closer someone already is.
+      const paced = existingNpc
+        ? {
+            affectionDelta: paceDelta(existingNpc.affection ?? 0, npc.affectionDelta),
+            trustDelta: paceDelta(existingNpc.trust, npc.trustDelta ?? npc.dispositionDelta),
+            respectDelta: paceDelta(existingNpc.respect, npc.respectDelta),
+            dispositionDelta: paceDelta(existingNpc.disposition, npc.dispositionDelta ?? npc.trustDelta),
+          }
+        : {
+            affectionDelta: paceInitial(npc.affectionDelta),
+            trustDelta: paceInitial(npc.trustDelta ?? npc.dispositionDelta),
+            respectDelta: paceInitial(npc.respectDelta),
+            dispositionDelta: paceInitial(npc.dispositionDelta ?? npc.trustDelta),
+          };
       upsertNpc(campaignId, {
         ...npc,
+        ...paced,
         name: existingNpc?.name || npc.name.trim(),
         location: resolvedLocation,
         statblock: { ...(npc.statblock || {}), discovered: true },

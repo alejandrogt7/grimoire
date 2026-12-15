@@ -3,6 +3,7 @@
 import React from "react";
 import { Crown, Heart, Shield, Skull } from "lucide-react";
 import { NpcRecord } from "@/types/game";
+import { affectionStage, nextAffectionStage } from "@/lib/relationship";
 
 interface NpcRelationshipMetersProps {
   npc: NpcRecord;
@@ -10,11 +11,8 @@ interface NpcRelationshipMetersProps {
 }
 
 function getAffectionLabel(val: number): string {
-  if (val >= 80) return "Devoción / Enamorado";
-  if (val >= 60) return "Atracción profunda";
-  if (val >= 40) return "Cariño sincero";
-  if (val >= 15) return "Simpatía";
-  return "Sin afecto (Desconocido)";
+  const next = nextAffectionStage(val);
+  return `${affectionStage(val).label}${next ? ` · faltan ${next.missing} para ${next.label}` : ""}`;
 }
 
 function getLoyaltyLabel(val: number): string {

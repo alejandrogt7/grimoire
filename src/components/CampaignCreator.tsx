@@ -1018,9 +1018,10 @@ export function CampaignCreator({ onCancel, onCreated }: CampaignCreatorProps) {
                     onChange={(e) => setContentRating(e.target.value as ContentRating)}
                     className="w-full rounded-xl border border-white/15 bg-[#0f1114] px-3 py-2 text-xs text-stone-100"
                   >
-                    <option value="standard">Estándar</option>
-                    <option value="mature_dark">Madura / Oscura</option>
-                    <option value="unfiltered_noir">Sin filtros / Cruda</option>
+                    <option value="unfiltered_fade">Pudorosa: sexo con fundido a negro</option>
+                    <option value="standard">Estándar: sexo sensual, sin detalle gráfico</option>
+                    <option value="mature_dark">Madura (PEGI 18): carnal y visceral</option>
+                    <option value="unfiltered">Sin filtros (+18): sexo y gore explícitos</option>
                   </select>
                 </div>
               </div>

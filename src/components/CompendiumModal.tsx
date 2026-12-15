@@ -614,10 +614,10 @@ export function CompendiumModal({
                     }
                     className="w-full rounded-xl border border-amber-500/25 bg-black/50 px-3 py-2 text-xs text-stone-100"
                   >
-                    <option value="mature_dark">Maduro / Oscuro (PEGI 18)</option>
-                    <option value="unfiltered_fade">Sin sermones + Fundido a negro</option>
-                    <option value="unfiltered">Sin filtros narrativos</option>
-                    <option value="standard">Estándar</option>
+                    <option value="unfiltered_fade">Pudorosa: sexo con fundido a negro</option>
+                    <option value="standard">Estándar: sexo sensual, sin detalle gráfico</option>
+                    <option value="mature_dark">Madura (PEGI 18): carnal y visceral</option>
+                    <option value="unfiltered">Sin filtros (+18): sexo y gore explícitos</option>
                   </select>
                 </div>
               </div>
@@ -851,6 +851,7 @@ export function CompendiumModal({
                           <div className="space-y-3">
                             {(npc.statblock?.personality ||
                               npc.statblock?.likes?.length ||
+                              npc.statblock?.topics?.length ||
                               npc.statblock?.dislikes?.length) && (
                               <div className="grid gap-2.5 rounded-2xl border border-white/10 bg-black/30 p-4 text-xs sm:grid-cols-2">
                                 {npc.statblock?.personality && (
@@ -881,6 +882,22 @@ export function CompendiumModal({
                                     <p className="mt-1 text-stone-300">
                                       {npc.statblock.dislikes.join(" · ")}
                                     </p>
+                                  </div>
+                                ) : null}
+                                {npc.statblock?.topics?.length && ((npc.affection ?? 0) >= 26 || isCompanion) ? (
+                                  <div className="sm:col-span-2">
+                                    <div className="text-[10px] font-bold uppercase tracking-wider text-sky-300">
+                                      Disfruta hablando de
+                                    </div>
+                                    <p className="mt-1 text-stone-300">{npc.statblock.topics.join(" · ")}</p>
+                                  </div>
+                                ) : null}
+                                {npc.statblock?.intimacy && (npc.affection ?? 0) >= 58 ? (
+                                  <div className="sm:col-span-2">
+                                    <div className="text-[10px] font-bold uppercase tracking-wider text-rose-300">
+                                      En la intimidad
+                                    </div>
+                                    <p className="mt-1 text-stone-300">{npc.statblock.intimacy}</p>
                                   </div>
                                 ) : null}
                               </div>

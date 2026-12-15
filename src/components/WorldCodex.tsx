@@ -730,10 +730,10 @@ export function WorldCodex({
                 }
                 className="w-full rounded-lg border border-stone-700 bg-[#0f1114] px-2.5 py-1.5 text-xs text-stone-100"
               >
-                <option value="mature_dark">Maduro / Oscuro (PEGI 18)</option>
-                <option value="unfiltered_fade">Sin sermones + Fundido a negro</option>
-                <option value="unfiltered">Sin filtros narrativos</option>
-                <option value="standard">Estándar</option>
+                <option value="unfiltered_fade">Pudorosa: sexo con fundido a negro</option>
+                <option value="standard">Estándar: sexo sensual, sin detalle gráfico</option>
+                <option value="mature_dark">Madura (PEGI 18): carnal y visceral</option>
+                <option value="unfiltered">Sin filtros (+18): sexo y gore explícitos</option>
               </select>
             </div>
 

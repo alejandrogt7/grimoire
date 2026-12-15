@@ -25,6 +25,7 @@ import {
 import { buildExtractiveChapterSummary, splitDmNotes } from "@/lib/memory";
 import { simulateWorldTick } from "@/lib/simulation";
 import { updateSceneFromText } from "./sceneKeeper";
+import { fillNpcProfiles } from "./npcProfile";
 import { CampaignBundle, ChatMessage } from "@/types/game";
 import { callLLM, extractJsonObject, LLMMessage } from "./providers";
 import {
@@ -468,4 +469,6 @@ export function runPostTurnFlow(params: {
     );
   }
   enqueueBackground(campaignId, "dm-notes", () => consolidateDmNotes(campaignId));
+  // Whoever the hero is getting close to gets a sheet of tastes to be played by.
+  enqueueBackground(campaignId, "npc-profile", () => fillNpcProfiles(campaignId));
 }

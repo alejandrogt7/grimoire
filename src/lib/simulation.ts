@@ -6,6 +6,7 @@ import {
   ThreatClock,
 } from "@/types/game";
 import { matchNpc, norm as sceneNorm, sceneNames } from "./scene";
+import { affectionStage } from "./relationship";
 
 export interface SettlementModifiers {
   priceMultiplier: number; // e.g. 0.9, 1.0, 1.25
@@ -342,10 +343,14 @@ export function buildInformationFogNpcSection(
     const personalityStr = n.statblock?.personality ? ` | Personalidad: ${n.statblock.personality}` : "";
     const likesStr = n.statblock?.likes?.length ? ` | Le gusta: ${n.statblock.likes.join(", ")}` : "";
     const dislikesStr = n.statblock?.dislikes?.length ? ` | Detesta: ${n.statblock.dislikes.join(", ")}` : "";
+    const topicsStr = n.statblock?.topics?.length ? ` | Disfruta hablando de: ${n.statblock.topics.join(", ")}` : "";
+    const intimacyStr = audience === "dm" && n.statblock?.intimacy ? ` | En la intimidad: ${n.statblock.intimacy}` : "";
+    const stage = affectionStage(n.affection ?? 0);
+    const stageStr = (n.affection ?? 0) > 0 ? ` | Vínculo con el héroe: ${stage.label} (abierto a: ${stage.openTo})` : "";
     const sb = n.statblock
       ? ` [Ficha: PG ${n.statblock.currentHp}/${n.statblock.maxHp}, CA ${n.statblock.ac}, Atq +${n.statblock.attackBonus} ${n.statblock.damageDice}${pocketsStr}${recruitStr}]`
       : "";
-    return `- ${n.name} (${n.title}, estado: ${n.status}, lugar: ${n.location || "?"} | Amor/Afecto: ${n.affection ?? 0}/100, Lealtad: ${n.trust}, Respeto: ${n.respect}, Miedo: ${n.fear})${knowTag(n)}${sb}: ${n.description}${appearanceStr}${personalityStr}${likesStr}${dislikesStr}${n.agenda ? ` | Agenda: ${n.agenda}` : ""}${mems}${n.secrets ? ` [SECRETO DM: ${n.secrets}]` : ""}`;
+    return `- ${n.name} (${n.title}, estado: ${n.status}, lugar: ${n.location || "?"} | Amor/Afecto: ${n.affection ?? 0}/100, Lealtad: ${n.trust}, Respeto: ${n.respect}, Miedo: ${n.fear})${knowTag(n)}${sb}: ${n.description}${appearanceStr}${personalityStr}${likesStr}${dislikesStr}${topicsStr}${intimacyStr}${stageStr}${n.agenda ? ` | Agenda: ${n.agenda}` : ""}${mems}${n.secrets ? ` [SECRETO DM: ${n.secrets}]` : ""}`;
   };
 
   const formatAreaNpc = (n: NpcRecord) =>

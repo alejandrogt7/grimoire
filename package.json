@@ -3,11 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev -H 127.0.0.1",
+    "movil": "node scripts/movil.mjs",
     "build": "next build",
-    "start": "next start",
+    "start": "next start -H 127.0.0.1",
     "typecheck": "tsc --noEmit",
-    "test": "tsc -p tsconfig.test.json && node --test .test-dist/tests/rules.test.js .test-dist/tests/simulation.test.js .test-dist/tests/combat.test.js .test-dist/tests/memory.test.js .test-dist/tests/referee.test.js .test-dist/tests/directives.test.js .test-dist/tests/loreMatcher.test.js .test-dist/tests/mapgen.test.js .test-dist/tests/enemies.test.js .test-dist/tests/reactions.test.js .test-dist/tests/library.test.js .test-dist/tests/scene.test.js"
+    "test": "tsc -p tsconfig.test.json && node --test .test-dist/tests/rules.test.js .test-dist/tests/simulation.test.js .test-dist/tests/combat.test.js .test-dist/tests/memory.test.js .test-dist/tests/referee.test.js .test-dist/tests/directives.test.js .test-dist/tests/loreMatcher.test.js .test-dist/tests/mapgen.test.js .test-dist/tests/enemies.test.js .test-dist/tests/reactions.test.js .test-dist/tests/library.test.js .test-dist/tests/scene.test.js .test-dist/tests/heroStats.test.js .test-dist/tests/speakers.test.js"
   },
   "dependencies": {
     "@types/three": "^0.187.0",
@@ -16,6 +17,7 @@
     "lucide-react": "^0.469.0",
     "next": "^15.2.0",
     "pdf-lib": "^1.17.1",
+    "qrcode": "^1.5.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "tailwind-merge": "^2.6.0",
@@ -26,6 +28,7 @@
   "devDependencies": {
     "@tailwindcss/postcss": "^4.0.9",
     "@types/node": "^22.13.4",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
     "tailwindcss": "^4.0.9",

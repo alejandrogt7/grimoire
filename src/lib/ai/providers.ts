@@ -243,7 +243,7 @@ async function callOpenAICompatible(options: LLMCallOptions): Promise<LLMRespons
       return callOpenAICompatible({ ...options, jsonSchema: undefined });
     }
     throw new Error(
-      `Error del proveedor ${config.provider} (${res.status}): ${errText.slice(0, 300)}`
+      providerErrorText(config.provider, res.status, errText)
     );
   }
 
@@ -262,6 +262,17 @@ async function callOpenAICompatible(options: LLMCallOptions): Promise<LLMRespons
     model: data.model || config.model,
     provider: config.provider,
   };
+}
+
+/** The provider's error, with the usual LM Studio mishaps explained in plain Spanish. */
+function providerErrorText(provider: string, status: number, errText: string): string {
+  if (/no models loaded/i.test(errText)) {
+    return "LM Studio está abierto pero no tiene ningún modelo cargado (lo descarga solo tras un rato sin usarse). Cárgalo en LM Studio, o con «lms load» en una terminal, y vuelve a enviar tu acción.";
+  }
+  if (/invalid model identifier|model_not_found/i.test(errText) && /lmstudio/i.test(provider)) {
+    return "LM Studio no sabe qué modelo usar: hay varios cargados o ninguno con ese nombre. Deja un solo modelo cargado o elige uno en Ajustes.";
+  }
+  return `Error del proveedor ${provider} (${status}): ${errText.slice(0, 300)}`;
 }
 
 export async function callLLM(options: LLMCallOptions): Promise<LLMResponse> {
@@ -417,7 +428,7 @@ async function callOpenAICompatibleStream(
   if (!res.ok || !res.body) {
     const errText = await res.text().catch(() => "");
     throw new Error(
-      `Error del proveedor ${config.provider} (${res.status}): ${errText.slice(0, 300)}`
+      providerErrorText(config.provider, res.status, errText)
     );
   }
 

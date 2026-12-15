@@ -1044,6 +1044,7 @@ async function runRefereeStage(params: {
       msg.includes("conectar") ||
       msg.includes("Error Gemini") ||
       msg.includes("Error del proveedor") ||
+      msg.includes("LM Studio") ||
       msg.includes("Error de red")
     ) {
       throw err;

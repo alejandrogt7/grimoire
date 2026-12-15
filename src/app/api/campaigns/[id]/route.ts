@@ -6,10 +6,12 @@ import {
   addMessage,
   deleteCampaign,
   getCampaignBundle,
+  getSettings,
   removeCompanion,
   saveCampaignSnapshot,
   saveCharacter,
   saveLocationsBatch,
+  saveSettings,
   updateCampaign,
   upsertClock,
   upsertCompanion,
@@ -27,6 +29,8 @@ import {
 } from "@/lib/rules";
 import { simulateWorldTick } from "@/lib/simulation";
 import { forgePersonalQuest } from "@/lib/ai/personalQuest";
+import { generatePortrait } from "@/lib/ai/portrait";
+import { companionSubject, heroSubject, npcSubject, PortraitSubject } from "@/lib/portraitPrompt";
 import {
   AbilityKey,
   ActionEconomy,
@@ -83,8 +87,16 @@ export async function PATCH(
       | "sell_item"
       | "level_up"
       | "set_gender"
+      | "set_portrait"
+      | "generate_portrait"
       | "ensure_personal_quest";
     gender?: CharacterGender;
+    /** An uploaded image (/api/assets/…), or null to remove the portrait. */
+    portraitUrl?: string | null;
+    /** Extra wishes for a painted portrait ("con capucha", "más joven"). */
+    portraitPrompt?: string;
+    /** Whose portrait: the hero when missing. The DM's portrait is shared by every game. */
+    portraitTarget?: { kind: "hero" | "npc" | "companion" | "dm"; id?: string };
     itemId?: string;
     itemName?: string;
     priceGold?: number;
@@ -130,6 +142,63 @@ export async function PATCH(
           stateChanges: [`Misión personal: ${draft.title}`],
         });
       }
+    }
+  } else if (body.action === "set_portrait" || body.action === "generate_portrait") {
+    const target = body.portraitTarget || { kind: "hero" as const };
+    const npc = target.kind === "npc" ? bundle.npcs.find((n) => n.id === target.id) : undefined;
+    const companion = target.kind === "companion" ? bundle.companions.find((c) => c.id === target.id) : undefined;
+    if ((target.kind === "npc" && !npc) || (target.kind === "companion" && !companion)) {
+      return NextResponse.json({ error: "Ese personaje ya no está en la partida." }, { status: 404 });
+    }
+    const companionRecord = companion ? bundle.npcs.find((n) => n.name.toLowerCase() === companion.name.toLowerCase()) : undefined;
+    let url: string | undefined;
+    if (body.action === "generate_portrait") {
+      const subject: PortraitSubject =
+        target.kind === "npc" && npc
+          ? npcSubject(npc, { nameKnown: npc.statblock?.discovered !== false })
+          : target.kind === "companion" && companion
+            ? companionSubject(companion, companionRecord)
+            : target.kind === "dm"
+              ? { role: "mysterious hooded storyteller, a Dungeon Master", appearance: "Figura encapuchada con capa oscura, el rostro casi oculto en sombra, solo se adivinan los ojos y una barba; sostiene un libro viejo o unos dados a la luz de una vela." }
+              : heroSubject(bundle.character);
+      try {
+        url = await generatePortrait(subject, bundle.campaign.setting, body.portraitPrompt || "");
+      } catch (err) {
+        return NextResponse.json(
+          { error: err instanceof Error ? err.message : "No se ha podido pintar el retrato." },
+          { status: 502 }
+        );
+      }
+    } else if (body.portraitUrl) {
+      if (!/^\/api\/assets\/[\w-]+\.(png|jpe?g|webp)$/i.test(body.portraitUrl)) {
+        return NextResponse.json({ error: "Imagen no válida." }, { status: 400 });
+      }
+      url = body.portraitUrl;
+    }
+    // A portrait painted while the request ran is saved over the latest state, not the one read at the start.
+    const latest = getCampaignBundle(id) || bundle;
+    const combat = latest.campaign.combatState;
+    if (target.kind === "dm") {
+      saveSettings({ ...getSettings(), dmPortraitUrl: url });
+      return NextResponse.json({ bundle: latest, dmPortraitUrl: url ?? null });
+    }
+    if (target.kind === "hero") {
+      saveCharacter({ ...latest.character, tokenImageUrl: url });
+    }
+    const named = target.kind === "npc" ? npc!.name : target.kind === "companion" ? companion!.name : null;
+    if (target.kind === "companion" && companion) {
+      upsertCompanion(id, { ...companion, tokenImageUrl: url });
+    }
+    if (named) {
+      const record = target.kind === "npc" ? npc : companionRecord;
+      if (record) upsertNpc(id, { name: record.name, statblock: { tokenImageUrl: url } });
+    }
+    const unit = combat?.combatants?.find((c) =>
+      target.kind === "hero" ? c.kind === "player" : named ? c.name.toLowerCase() === named.toLowerCase() : false
+    );
+    if (combat?.active && unit) {
+      unit.tokenImageUrl = url;
+      updateCampaign(id, { combatState: combat });
     }
   } else if (body.action === "set_gender" && body.gender && ["female", "male", "neutral"].includes(body.gender)) {
     saveCharacter({ ...bundle.character, gender: body.gender });

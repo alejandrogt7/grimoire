@@ -171,6 +171,8 @@ export interface Companion {
   loyalty: number; // -100 to 100
   personality: string;
   notes: string;
+  /** Portrait shown when they speak in the chronicle. */
+  tokenImageUrl?: string;
 }
 
 export interface TerrainFeature {
@@ -681,6 +683,8 @@ export interface AppSettings {
   geminiSafetyLevel: "BLOCK_NONE" | "BLOCK_ONLY_HIGH" | "BLOCK_MEDIUM_AND_ABOVE";
   narratorStyle: "concise" | "balanced" | "literary";
   uiLanguage: "es" | "en";
+  /** The DM's portrait in the chronicle, shared by every game (a hooded figure when missing). */
+  dmPortraitUrl?: string;
 }
 
 export interface CampaignBundle {

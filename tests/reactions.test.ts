@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { applyVoiceShortcuts } from "../src/components/useDictation";
 import { advanceInitiativeToPlayerTurn, executePlayerCastSpell } from "../src/lib/combatEngine";
 import {
   applyArcaneRecovery,
@@ -267,4 +268,11 @@ test("the personal quest only grows: steps are added once and ticked by loose te
   });
   assert.equal(ok?.title, "La noche del fresno negro");
   assert.match(ok?.secret || "", /Corwin[\s\S]*1\) El emblema/);
+});
+
+test("voice dictation: saying 'fuera de personaje' or 'OOC' first turns into /ooc", () => {
+  assert.equal(applyVoiceShortcuts("fuera de personaje, ¿hay guardias cerca?"), "/ooc ¿hay guardias cerca?");
+  assert.equal(applyVoiceShortcuts("OOC qué hora es"), "/ooc Qué hora es");
+  assert.equal(applyVoiceShortcuts("Desenvaino la espada"), "Desenvaino la espada");
+  assert.equal(applyVoiceShortcuts("Me acerco a la barra"), "Me acerco a la barra");
 });

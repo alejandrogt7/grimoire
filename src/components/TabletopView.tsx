@@ -10,9 +10,14 @@ import {
   Compass,
   Dices,
   Download,
+  LayoutPanelLeft,
   Loader2,
+  Menu,
   MessageSquare,
+  Mic,
+  MicOff,
   RotateCcw,
+  ScrollText,
   Search,
   Send,
   Settings2,
@@ -22,6 +27,11 @@ import {
   X,
 } from "lucide-react";
 import { ambientAudio, detectAmbientScene } from "@/lib/ambientAudio";
+import { useDictation } from "./useDictation";
+import { DiaryModal } from "./DiaryModal";
+import { ChatPortraits, DmPortrait, NarrationMessage, PlayerMessage } from "./ChronicleChat";
+import { PortraitTarget } from "./Portrait";
+import { buildSpeakers } from "@/lib/speakers";
 import { sfxAudio } from "@/lib/sfxAudio";
 import { getWeaponRangeInfo } from "@/lib/battlemap";
 import { normalizeEconomy } from "@/lib/combatEngine";
@@ -115,6 +125,21 @@ export function TabletopView({
 }: TabletopViewProps) {
   const [bundle, setBundle] = useState<CampaignBundle>(initialBundle);
   const [input, setInput] = useState("");
+  const dictation = useDictation({ value: input, onChange: setInput });
+  const [diaryOpen, setDiaryOpen] = useState(false);
+  /** Phones and narrow windows: the side panels live in a drawer and the rarer tools in a menu. */
+  const [panelsOpen, setPanelsOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  useEffect(() => {
+    if (!panelsOpen && !moreOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setPanelsOpen(false);
+      setMoreOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [panelsOpen, moreOpen]);
   const [busy, setBusy] = useState(false);
   const [rolling, setRolling] = useState(false);
   const [phaseLabel, setPhaseLabel] = useState<string | null>(null);
@@ -197,6 +222,41 @@ export function TabletopView({
   };
 
   // Memoized: every keystroke re-renders this view, and each chronicle message builds its matcher from it.
+  // Portraits in the chronicle: the DM's is shared by every game and lives in the settings.
+  const [dmPortraitUrl, setDmPortraitUrl] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    fetch("/api/settings")
+      .then((r) => r.json())
+      .then((d) => setDmPortraitUrl(d?.settings?.dmPortraitUrl || undefined))
+      .catch(() => {});
+  }, []);
+  const speakers = useMemo(
+    () => buildSpeakers(bundle),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [bundle.npcs, bundle.companions, bundle.campaign.scene]
+  );
+  const onPortraitChange = (target: PortraitTarget, url: string | undefined) => {
+    if (target.kind === "dm") {
+      setDmPortraitUrl(url);
+      return;
+    }
+    setBundle((b) => {
+      if (target.kind === "hero") return { ...b, character: { ...b.character, tokenImageUrl: url } };
+      if (target.kind === "companion") {
+        const comp = b.companions.find((c) => c.id === target.id);
+        return {
+          ...b,
+          companions: b.companions.map((c) => (c.id === target.id ? { ...c, tokenImageUrl: url } : c)),
+          npcs: b.npcs.map((n) =>
+            comp && n.name.toLowerCase() === comp.name.toLowerCase() ? { ...n, statblock: { ...n.statblock, tokenImageUrl: url } } : n
+          ),
+        };
+      }
+      return { ...b, npcs: b.npcs.map((n) => (n.id === target.id ? { ...n, statblock: { ...n.statblock, tokenImageUrl: url } } : n)) };
+    });
+  };
+  const chatPortraits: ChatPortraits = { campaignId: bundle.campaign.id, bundle, dmPortraitUrl, onChange: onPortraitChange };
+
   const loreIndex: LoreIndex = useMemo(
     () => ({
       npcs: bundle.npcs.filter((n) => n.statblock?.discovered !== false),
@@ -214,8 +274,15 @@ export function TabletopView({
   };
 
   const sendAction = async (textToSend?: string) => {
+    // Recording for Gemini: stop, wait for the words, and send them.
+    if (textToSend === undefined && dictation.mode === "record" && dictation.listening) {
+      const spoken = await dictation.finish();
+      if (spoken) void sendAction(spoken);
+      return;
+    }
     const actionText = (textToSend ?? input).trim();
-    if (!actionText || busy || rolling) return;
+    if (!actionText || busy || rolling || dictation.transcribing) return;
+    dictation.stop();
 
     // Silent Meta-Command 1: /roll <formula> or /tirar <formula>
     const rollMatch = actionText.match(/^\/(?:roll|tirar)\s+(.+)$/i);
@@ -825,8 +892,17 @@ export function TabletopView({
         try {
           const res = await fetch(`/api/campaigns/${bundle.campaign.id}`);
           const data = (await res.json()) as { bundle?: CampaignBundle };
-          const scene = data.bundle?.campaign.scene;
-          if (scene) setBundle((prev) => ({ ...prev, campaign: { ...prev.campaign, scene } }));
+          // The scene keeper and the archivist finish after the narration: bring in the scene and the people they stored,
+          // so whoever just spoke gets their name and portrait frame in the chronicle.
+          const fresh = data.bundle;
+          if (fresh) {
+            setBundle((prev) => ({
+              ...prev,
+              campaign: { ...prev.campaign, scene: fresh.campaign.scene ?? prev.campaign.scene },
+              npcs: fresh.npcs,
+              companions: fresh.companions,
+            }));
+          }
         } catch {
           // Next turn brings it anyway
         }
@@ -1099,6 +1175,12 @@ export function TabletopView({
         </div>
       )}
 
+      {dictation.error && (
+        <div className="rounded-[4px] border border-rose-400/35 bg-rose-950/40 px-3 py-1.5 text-[12px] text-rose-100">
+          {dictation.error}
+        </div>
+      )}
+
       {/* Slash Meta-Command Hint Bar */}
       {input.startsWith("/") && (
         <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-indigo-400/35 bg-indigo-950/40 px-3 py-2 text-[11px] text-indigo-100 backdrop-blur-md">
@@ -1138,7 +1220,7 @@ export function TabletopView({
           type="button"
           onClick={() => setShowDiceBar((v) => !v)}
           title="Mostrar / ocultar dados 3D libres (d4–d100)"
-          className={`flex h-[52px] w-[44px] shrink-0 items-center justify-center rounded-[4px] border transition cursor-pointer ${
+          className={`hidden h-[52px] w-[44px] shrink-0 items-center justify-center rounded-[4px] border transition sm:flex cursor-pointer ${
             showDiceBar
               ? "border-[var(--gold-dim)] text-[var(--gold-2)]"
               : "border-[var(--line-2)] text-stone-500 hover:text-stone-200"
@@ -1146,13 +1228,51 @@ export function TabletopView({
         >
           <Dices className="h-5 w-5" />
         </button>
+        {dictation.supported && (
+          <button
+            type="button"
+            onClick={dictation.toggle}
+            disabled={dictation.transcribing || (!dictation.listening && (busy || rolling || Boolean(bundle.campaign.pendingRoll)))}
+            aria-pressed={dictation.listening}
+            title={
+              dictation.transcribing
+                ? "Escribiendo lo que has dicho…"
+                : dictation.listening
+                ? dictation.mode === "record"
+                  ? "Parar y escribir lo que has dicho (Actuar lo envía directamente)"
+                  : "Dejar de escuchar"
+                : dictation.mode === "record"
+                ? "Hablar en vez de escribir: graba y Gemini lo transcribe (empieza con «fuera de personaje» para preguntar al Master)"
+                : "Hablar en vez de escribir (empieza con «fuera de personaje» para preguntar al Master)"
+            }
+            className={`relative flex h-[52px] w-[44px] shrink-0 items-center justify-center rounded-[4px] border transition cursor-pointer disabled:opacity-40 ${
+              dictation.listening
+                ? "border-rose-400/70 bg-rose-500/15 text-rose-200"
+                : "border-[var(--line-2)] text-stone-500 hover:text-stone-200"
+            }`}
+          >
+            {dictation.listening && (
+              <span className="absolute inset-0 animate-pulse rounded-[4px] ring-2 ring-rose-400/40" aria-hidden />
+            )}
+            {dictation.transcribing ? (
+              <Loader2 className="h-5 w-5 animate-spin" />
+            ) : dictation.listening ? (
+              <MicOff className="h-5 w-5" />
+            ) : (
+              <Mic className="h-5 w-5" />
+            )}
+          </button>
+        )}
         <LoreHighlightTextarea
           rows={2}
           lore={loreIndex}
           wrapperClassName="flex-1 min-w-0"
           boxClassName="rounded-[4px] px-4 py-3 font-prose text-[15.5px] leading-relaxed"
           value={input}
-          onChange={(e) => setInput(e.target.value)}
+          onChange={(e) => {
+            if (dictation.listening) dictation.stop();
+            setInput(e.target.value);
+          }}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
@@ -1161,7 +1281,13 @@ export function TabletopView({
           }}
           disabled={busy || rolling || Boolean(bundle.campaign.pendingRoll)}
           placeholder={
-            bundle.campaign.pendingRoll
+            dictation.transcribing
+              ? "Escribiendo lo que has dicho…"
+              : dictation.listening
+              ? dictation.mode === "record"
+                ? "Grabando… habla y pulsa Actuar para enviarlo, o el micro para revisarlo antes"
+                : "Te escucho… habla y pulsa Actuar cuando acabes"
+              : bundle.campaign.pendingRoll
               ? "Lanza el dado 3D pendiente arriba para continuar..."
               : inCombat
                 ? normalizeEconomy(bundle.campaign.combatState.actionEconomy).actionUsed
@@ -1176,7 +1302,8 @@ export function TabletopView({
           disabled={
             busy ||
             rolling ||
-            !input.trim() ||
+            dictation.transcribing ||
+            (!input.trim() && !(dictation.listening && dictation.mode === "record")) ||
             Boolean(bundle.campaign.pendingRoll)
           }
           className="brass-button inline-flex h-[52px] items-center gap-1.5 rounded-[4px] px-4 text-[13px] disabled:opacity-40 cursor-pointer"
@@ -1214,9 +1341,9 @@ export function TabletopView({
   }, [pendingDamage?.id, diceTrayRequest, busy, rolling]);
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden">
+    <div className="flex h-[100dvh] flex-col overflow-hidden">
       {/* Top bar: where you are, the initiative in combat, and the tools as quiet icons */}
-      <header className="relative z-20 flex h-16 shrink-0 items-center gap-4 border-b border-[var(--line)] bg-[linear-gradient(180deg,rgba(10,11,13,.96),rgba(10,11,13,.7))] px-5">
+      <header className="relative z-20 flex h-14 shrink-0 items-center gap-2 border-b border-[var(--line)] bg-[linear-gradient(180deg,rgba(10,11,13,.96),rgba(10,11,13,.7))] px-3 md:h-16 md:gap-4 md:px-5">
         <button
           type="button"
           onClick={onExit}
@@ -1227,11 +1354,11 @@ export function TabletopView({
         </button>
         <div className={`min-w-0 ${inCombat ? "max-w-[260px] shrink" : ""}`}>
           <div className="flex items-baseline gap-2.5">
-            <h1 className="truncate font-display text-[19px] leading-none text-stone-100">{bundle.campaign.currentLocation}</h1>
+            <h1 className="truncate font-display text-[16px] leading-none text-stone-100 md:text-[19px]">{bundle.campaign.currentLocation}</h1>
             {!inCombat && <span className="hidden truncate text-[12px] text-stone-600 lg:inline">{bundle.campaign.title}</span>}
           </div>
-          <div className="mt-1 flex items-center gap-1.5 text-[11.5px] text-stone-500">
-            <Clock className="h-3 w-3" /> {bundle.campaign.inWorldTime}
+          <div className="mt-1 flex min-w-0 items-center gap-1.5 text-[11.5px] text-stone-500">
+            <Clock className="h-3 w-3 shrink-0" /> <span className="truncate">{bundle.campaign.inWorldTime}</span>
           </div>
         </div>
 
@@ -1240,10 +1367,21 @@ export function TabletopView({
             <InitiativeRibbon combat={bundle.campaign.combatState} />
           </div>
         ) : (
-          <div className="flex-1" />
+          <div className="hidden flex-1 md:block" />
         )}
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="ml-auto flex shrink-0 items-center gap-0.5 md:ml-0 md:gap-1">
+          {!boardMode && (
+            <button
+              type="button"
+              onClick={() => setPanelsOpen(true)}
+              title="Grupo, lugar y misiones"
+              aria-label="Grupo, lugar y misiones"
+              className="grid h-9 w-9 place-items-center rounded-[4px] text-stone-400 hover:text-stone-100 xl:hidden cursor-pointer"
+            >
+              <LayoutPanelLeft className="h-4 w-4" />
+            </button>
+          )}
           {inCombat && (
             <>
               <button
@@ -1272,11 +1410,12 @@ export function TabletopView({
             </>
           )}
           {[
-            { icon: <Search className="h-4 w-4" />, title: "Compendio (Ctrl+K)", onClick: () => openCompendium("all") },
+            { icon: <Search className="h-4 w-4" />, title: "Compendio (Ctrl+K)", onClick: () => openCompendium("all"), secondary: true },
             { icon: <Backpack className="h-4 w-4" />, title: "Ficha y equipo", onClick: () => setCharacterModalOpen(true) },
-            { icon: <Compass className="h-4 w-4" />, title: `Mundo: ${bundle.npcs.filter((n) => n.statblock?.discovered !== false).length} PNJ, ${bundle.locations.filter((l) => l.discovered !== false).length} lugares`, onClick: () => openCompendium("npcs") },
-            { icon: audioEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />, title: audioEnabled ? "Silenciar el ambiente" : "Activar el sonido ambiente", onClick: () => setAudioEnabled((v) => !v), on: audioEnabled },
-            { icon: <RotateCcw className="h-4 w-4" />, title: "Deshacer el último turno", onClick: handleUndoTurn, disabled: busy || rolling || bundle.messages.length <= 1 },
+            { icon: <ScrollText className="h-4 w-4" />, title: "Diario y estadísticas", onClick: () => setDiaryOpen(true) },
+            { icon: <Compass className="h-4 w-4" />, title: `Mundo: ${bundle.npcs.filter((n) => n.statblock?.discovered !== false).length} PNJ, ${bundle.locations.filter((l) => l.discovered !== false).length} lugares`, onClick: () => openCompendium("npcs"), secondary: true },
+            { icon: audioEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />, title: audioEnabled ? "Silenciar el ambiente" : "Activar el sonido ambiente", onClick: () => setAudioEnabled((v) => !v), on: audioEnabled, secondary: true },
+            { icon: <RotateCcw className="h-4 w-4" />, title: "Deshacer el último turno", onClick: handleUndoTurn, disabled: busy || rolling || bundle.messages.length <= 1, secondary: true },
           ].map((b) => (
             <button
               key={b.title}
@@ -1285,20 +1424,64 @@ export function TabletopView({
               disabled={b.disabled}
               title={b.title}
               aria-label={b.title}
-              className={`grid h-8 w-8 place-items-center rounded-[4px] border border-transparent hover:border-[var(--line-2)] hover:text-stone-100 disabled:opacity-35 cursor-pointer ${
-                b.on ? "text-[var(--gold-2)]" : "text-stone-400"
-              }`}
+              className={`h-9 w-9 place-items-center rounded-[4px] border border-transparent hover:border-[var(--line-2)] hover:text-stone-100 disabled:opacity-35 md:h-8 md:w-8 cursor-pointer ${
+                b.secondary ? "hidden md:grid" : "grid"
+              } ${b.on ? "text-[var(--gold-2)]" : "text-stone-400"}`}
             >
               {b.icon}
             </button>
           ))}
+          <div className="relative md:hidden">
+            <button
+              type="button"
+              onClick={() => setMoreOpen((v) => !v)}
+              title="Más"
+              aria-label="Más herramientas"
+              aria-expanded={moreOpen}
+              className={`grid h-9 w-9 place-items-center rounded-[4px] cursor-pointer ${moreOpen ? "text-stone-100" : "text-stone-400"}`}
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+            {moreOpen && (
+              <>
+                <div className="fixed inset-0 z-30" onClick={() => setMoreOpen(false)} aria-hidden />
+                <div className="panel absolute right-0 top-11 z-40 w-60 overflow-hidden rounded-[4px] py-1 shadow-2xl" role="menu">
+                  {[
+                    { icon: <Search className="h-4 w-4" />, label: "Compendio", onClick: () => openCompendium("all") },
+                    { icon: <Compass className="h-4 w-4" />, label: "Personas y lugares", onClick: () => openCompendium("npcs") },
+                    { icon: <Dices className="h-4 w-4" />, label: showDiceBar ? "Ocultar dados libres" : "Dados libres", onClick: () => setShowDiceBar((v) => !v) },
+                    { icon: audioEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />, label: audioEnabled ? "Silenciar el ambiente" : "Sonido ambiente", onClick: () => setAudioEnabled((v) => !v) },
+                    { icon: <RotateCcw className="h-4 w-4" />, label: "Deshacer el último turno", onClick: handleUndoTurn, disabled: busy || rolling || bundle.messages.length <= 1 },
+                    { icon: <BookOpen className="h-4 w-4" />, label: "Manual y atlas (PDF)", onClick: () => window.open("/api/manual/pdf", "_blank", "noopener") },
+                    { icon: <Download className="h-4 w-4" />, label: "Exportar la partida", onClick: () => { window.location.href = `/api/campaigns/transfer?id=${encodeURIComponent(bundle.campaign.id)}`; } },
+                    { icon: <Settings2 className="h-4 w-4" />, label: "Ajustes", onClick: onOpenSettings },
+                  ].map((item) => (
+                    <button
+                      key={item.label}
+                      type="button"
+                      role="menuitem"
+                      disabled={item.disabled}
+                      onClick={() => {
+                        setMoreOpen(false);
+                        void item.onClick();
+                      }}
+                      className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left text-[13.5px] text-stone-300 hover:bg-white/[0.04] disabled:opacity-40 cursor-pointer"
+                    >
+                      <span className="text-stone-500">{item.icon}</span>
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
           <a
             href="/api/manual/pdf"
             target="_blank"
             rel="noopener noreferrer"
             title="Manual del Jugador y atlas (PDF)"
             aria-label="Manual del Jugador y atlas (PDF)"
-            className="grid h-8 w-8 place-items-center rounded-[4px] border border-transparent text-stone-400 hover:border-[var(--line-2)] hover:text-stone-100"
+            className="hidden h-8 w-8 md:grid place-items-center rounded-[4px] border border-transparent text-stone-400 hover:border-[var(--line-2)] hover:text-stone-100"
           >
             <BookOpen className="h-4 w-4" />
           </a>
@@ -1306,7 +1489,7 @@ export function TabletopView({
             href={`/api/campaigns/transfer?id=${encodeURIComponent(bundle.campaign.id)}`}
             title="Exportar la partida"
             aria-label="Exportar la partida"
-            className="grid h-8 w-8 place-items-center rounded-[4px] border border-transparent text-stone-400 hover:border-[var(--line-2)] hover:text-stone-100"
+            className="hidden h-8 w-8 md:grid place-items-center rounded-[4px] border border-transparent text-stone-400 hover:border-[var(--line-2)] hover:text-stone-100"
           >
             <Download className="h-4 w-4" />
           </a>
@@ -1315,7 +1498,7 @@ export function TabletopView({
             onClick={onOpenSettings}
             title="Ajustes"
             aria-label="Ajustes"
-            className="grid h-8 w-8 place-items-center rounded-[4px] border border-transparent text-stone-400 hover:border-[var(--line-2)] hover:text-stone-100 cursor-pointer"
+            className="hidden h-8 w-8 md:grid place-items-center rounded-[4px] border border-transparent text-stone-400 hover:border-[var(--line-2)] hover:text-stone-100 cursor-pointer"
           >
             <Settings2 className="h-4 w-4" />
           </button>
@@ -1498,16 +1681,7 @@ export function TabletopView({
             <div className={`mx-auto max-w-[44rem] ${boardMode ? "space-y-4" : "space-y-7"}`}>
               {bundle.messages.map((msg) => {
                 if (msg.role === "user") {
-                  return (
-                    <div key={msg.id} className="flex justify-end">
-                      <div className="ml-auto max-w-[80%] text-right">
-                      <div className="label mb-1.5">{bundle.character.name}</div>
-                      <div className="whitespace-pre-wrap font-prose text-[15.5px] italic leading-relaxed text-stone-400">
-                        <RichChronicleText text={msg.content} lore={loreIndex} />
-                      </div>
-                    </div>
-                    </div>
-                  );
+                  return <PlayerMessage key={msg.id} text={msg.content} portraits={chatPortraits} lore={loreIndex} compact={boardMode} />;
                 }
 
                 if (msg.role === "system") {
@@ -1519,8 +1693,11 @@ export function TabletopView({
                       {msg.metadata?.rollResult ? (
                         <RollLine roll={msg.metadata.rollResult} />
                       ) : isOocMsg ? (
-                        <div className="rounded-r-[3px] border-l-2 border-[var(--arcane)] bg-[rgba(121,184,201,.05)] px-4 py-3 text-[13px] leading-relaxed text-stone-300">
-                          <RichChronicleText text={msg.content} lore={loreIndex} />
+                        <div className="flex items-start gap-3">
+                          <DmPortrait portraits={chatPortraits} width={boardMode ? 32 : 44} />
+                          <div className="min-w-0 flex-1 rounded-r-[3px] border-l-2 border-[var(--arcane)] bg-[rgba(121,184,201,.05)] px-4 py-3 text-[13px] leading-relaxed text-stone-300">
+                            <RichChronicleText text={msg.content} lore={loreIndex} />
+                          </div>
                         </div>
                       ) : (
                         <div className="flex items-center gap-3 text-[12px] text-stone-500 before:h-px before:flex-1 before:bg-[var(--line)] after:h-px after:flex-1 after:bg-[var(--line)]">
@@ -1537,13 +1714,17 @@ export function TabletopView({
                       <RollLine roll={msg.metadata.rollResult} />
                     )}
 
-                    <div className={`font-prose text-[#e4ddcf] ${boardMode ? "text-[15px] leading-[1.7]" : "text-[17.5px] leading-[1.78]"}`}>
-                      <RichChronicleText text={msg.content.split(/\n\s*-*\s*ACCIONES\s*-{2,}/)[0]} lore={loreIndex} />
-                    </div>
+                    <NarrationMessage
+                      text={msg.content.split(/\n\s*-*\s*ACCIONES\s*-{2,}/)[0]}
+                      speakers={speakers}
+                      portraits={chatPortraits}
+                      lore={loreIndex}
+                      compact={boardMode}
+                    />
 
                     {msg.metadata?.stateChanges &&
                       msg.metadata.stateChanges.length > 0 && (
-                        <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-stone-500">
+                        <div className={`mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-stone-500 ${boardMode ? "pl-[44px]" : "pl-[56px]"}`}>
                           {msg.metadata.stateChanges.map((change, idx) => (
                             <span key={idx} className="inline-flex items-center gap-1.5">
                               <span className="h-[5px] w-[5px] rotate-45 bg-[var(--gold-dim)]" />
@@ -1554,13 +1735,13 @@ export function TabletopView({
                       )}
 
                     {msg.metadata?.modelUsed && (
-                      <div className="mt-1.5 text-[10.5px] text-stone-700 opacity-0 transition group-hover:opacity-100">
+                      <div className={`mt-1.5 text-[10.5px] text-stone-700 opacity-0 transition group-hover:opacity-100 ${boardMode ? "pl-[44px]" : "pl-[56px]"}`}>
                         {msg.metadata.modelUsed}
                       </div>
                     )}
 
                     {msg.metadata?.sources && msg.metadata.sources.length > 0 && (
-                      <details className="mt-3 text-[11px] text-stone-400">
+                      <details className={`mt-3 text-[11px] text-stone-400 ${boardMode ? "pl-[44px]" : "pl-[56px]"}`}>
                         <summary className="cursor-pointer select-none text-stone-500 hover:text-stone-300">
                           Consultado en tus libros ({msg.metadata.sources.length})
                         </summary>
@@ -1577,14 +1758,7 @@ export function TabletopView({
 
               {/* Optimistic User Action */}
               {optimisticUserMsg && (
-                <div className="flex justify-end opacity-80">
-                  <div className="ml-auto max-w-[80%] text-right">
-                      <div className="label mb-1.5">{bundle.character.name}</div>
-                      <div className="whitespace-pre-wrap font-prose text-[15.5px] italic leading-relaxed text-stone-400">
-                        <RichChronicleText text={optimisticUserMsg} lore={loreIndex} />
-                      </div>
-                    </div>
-                </div>
+                <PlayerMessage text={optimisticUserMsg} portraits={chatPortraits} lore={loreIndex} compact={boardMode} pending />
               )}
 
               {/* Live Streaming Narrator Card */}
@@ -1593,13 +1767,14 @@ export function TabletopView({
                   {streamingRoll && <RollLine roll={streamingRoll} />}
 
                   {visibleStreamingProse ? (
-                    <div className={`font-prose text-[#e4ddcf] ${boardMode ? "text-[15px] leading-[1.7]" : "text-[17.5px] leading-[1.78]"}`}>
-                      <RichChronicleText
-                        text={visibleStreamingProse}
-                        lore={loreIndex}
-                      />
-                      <span className="ml-1 inline-block h-[1.1em] w-[2px] animate-pulse bg-[var(--gold)] align-[-0.15em]" />
-                    </div>
+                    <NarrationMessage
+                      text={visibleStreamingProse}
+                      speakers={speakers}
+                      portraits={chatPortraits}
+                      lore={loreIndex}
+                      compact={boardMode}
+                      trailing={<span className="ml-1 inline-block h-[1.1em] w-[2px] animate-pulse bg-[var(--gold)] align-[-0.15em]" />}
+                    />
                   ) : (
                     <div className="flex items-center gap-2 text-xs text-stone-400">
                       <Loader2 className="h-3.5 w-3.5 animate-spin text-[#e2c48f]" />
@@ -1608,7 +1783,7 @@ export function TabletopView({
                   )}
 
                   {streamingStateChanges.length > 0 && (
-                    <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-stone-500">
+                    <div className={`mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-stone-500 ${boardMode ? "pl-[44px]" : "pl-[56px]"}`}>
                       {streamingStateChanges.map((change, idx) => (
                         <span key={idx} className="inline-flex items-center gap-1.5">
                           <span className="h-[5px] w-[5px] rotate-45 bg-[var(--gold-dim)]" />
@@ -1793,7 +1968,62 @@ export function TabletopView({
         }
         onSetGender={(gender) => patchCampaign({ action: "set_gender", gender })}
         onInsertAction={(text) => setInput(text)}
+        campaignId={bundle.campaign.id}
+        setting={bundle.campaign.setting}
+        onPortraitChange={(url) =>
+          setBundle((b) => (b ? { ...b, character: { ...b.character, tokenImageUrl: url } } : b))
+        }
       />
+
+      <DiaryModal open={diaryOpen} bundle={bundle} onClose={() => setDiaryOpen(false)} />
+
+      {/* Phones and narrow windows: the party, the place and the quests in a drawer */}
+      {panelsOpen && !boardMode && (
+        <div className="fixed inset-0 z-40 flex bg-black/60 backdrop-blur-sm xl:hidden" onClick={() => setPanelsOpen(false)}>
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="h-full w-[88vw] max-w-sm space-y-4 overflow-y-auto border-r border-[var(--line)] bg-[#0d0e10] px-4 pb-8 pt-4 animate-fade-in"
+          >
+            <div className="flex items-center justify-between">
+              <span className="label">Tu partida</span>
+              <button
+                type="button"
+                onClick={() => setPanelsOpen(false)}
+                aria-label="Cerrar"
+                className="grid h-9 w-9 place-items-center rounded-[4px] text-stone-400 hover:text-stone-100 cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <PartyPanel
+              character={bundle.character}
+              companions={bundle.companions}
+              canLevelUp={bundle.character.xp >= xpForNextLevel(bundle.character.level)}
+              onOpenSheet={() => {
+                setPanelsOpen(false);
+                setCharacterModalOpen(true);
+              }}
+              onLevelUp={() => {
+                setPanelsOpen(false);
+                setLevelUpOpen(true);
+              }}
+            />
+            <PlacePanel
+              place={bundle.campaign.currentLocation}
+              time={bundle.campaign.inWorldTime}
+              region={bundle.locations.find((l) => l.name === bundle.campaign.currentLocation)?.region}
+              scene={bundle.campaign.scene}
+            />
+            <QuestPanel
+              quests={bundle.quests}
+              onOpenJournal={() => {
+                setPanelsOpen(false);
+                openCompendium("all");
+              }}
+            />
+          </div>
+        </div>
+      )}
 
       {/* 3D Polyhedral Interactive Physics Dice Tray */}
       <DiceRollerOverlay

@@ -1,10 +1,11 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { BookOpen, Download, Loader2, Play, Plus, Settings2, Trash2, Upload } from "lucide-react";
+import { BookOpen, Download, Loader2, Play, Plus, Settings2, Smartphone, Trash2, Upload } from "lucide-react";
 import { Medallion } from "@/components/GamePanels";
 import { CampaignCreator } from "@/components/CampaignCreator";
 import { SettingsModal } from "@/components/SettingsModal";
+import { MobileAccessModal } from "@/components/MobileAccessModal";
 import { TabletopView } from "@/components/TabletopView";
 import { AppSettings, Campaign, CampaignBundle } from "@/types/game";
 
@@ -14,6 +15,7 @@ interface CampaignSummaryItem {
   characterClass: string;
   characterRace: string;
   characterLevel: number;
+  characterPortrait?: string;
   messageCount: number;
 }
 
@@ -36,6 +38,12 @@ export default function HomePage() {
   const [activeBundle, setActiveBundle] = useState<CampaignBundle | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  /** The phone menu entry only makes sense on the computer that runs Grimoire. */
+  const [onThisComputer, setOnThisComputer] = useState(false);
+  useEffect(() => {
+    setOnThisComputer(/^(localhost|127\.0\.0\.1|\[::1\])$/.test(window.location.hostname));
+  }, []);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -145,6 +153,9 @@ export default function HomePage() {
     { label: "Nueva partida", icon: <Plus className="h-4 w-4" />, onClick: () => setView("create"), primary: !latest },
     { label: "Importar partida", icon: <Upload className="h-4 w-4" />, onClick: () => fileInputRef.current?.click() },
     { label: "Manual y atlas", icon: <BookOpen className="h-4 w-4" />, onClick: () => window.open("/api/manual/pdf", "_blank", "noopener") },
+    ...(onThisComputer
+      ? [{ label: "Jugar en el móvil", icon: <Smartphone className="h-4 w-4" />, onClick: () => setMobileOpen(true) }]
+      : []),
     {
       label: "Ajustes",
       hint: settings ? `Narrador: ${settings.narrator.provider.replace("local_", "")}` : undefined,
@@ -156,11 +167,11 @@ export default function HomePage() {
   return (
     <div className="min-h-screen">
       <input ref={fileInputRef} type="file" accept=".json,.grimoire.json" onChange={handleImportFile} className="hidden" />
-      <div className="mx-auto grid min-h-screen max-w-6xl gap-14 px-8 py-16 lg:grid-cols-[320px_minmax(0,1fr)] lg:content-center">
+      <div className="mx-auto grid min-h-screen max-w-6xl gap-10 px-5 py-10 sm:gap-14 sm:px-8 sm:py-16 lg:grid-cols-[320px_minmax(0,1fr)] lg:content-center">
         {/* Title and main menu */}
         <aside className="flex flex-col">
           <div>
-            <h1 className="font-display text-[56px] leading-none tracking-[0.01em] text-stone-100">Grimoire</h1>
+            <h1 className="font-display text-[46px] leading-none tracking-[0.01em] text-stone-100 sm:text-[56px]">Grimoire</h1>
             <div className="mt-4 flex items-center gap-3">
               <span className="h-px w-10 bg-[var(--gold-dim)]" />
               <span className="h-[7px] w-[7px] rotate-45 border border-[var(--gold-dim)]" />
@@ -171,7 +182,7 @@ export default function HomePage() {
             </p>
           </div>
 
-          <nav className="mt-12 flex flex-col gap-1" aria-label="Menú principal">
+          <nav className="mt-8 flex flex-col gap-1 sm:mt-12" aria-label="Menú principal">
             {menu.map((m) => (
               <button
                 key={m.label}
@@ -184,7 +195,7 @@ export default function HomePage() {
                 }`}
               >
                 <span className={m.primary ? "text-[var(--gold-2)]" : "text-stone-600 group-hover:text-stone-300"}>{m.icon}</span>
-                <span className="min-w-0">
+                <span className="min-w-0 flex-1">
                   <span className="block font-display text-[19px] leading-tight">{m.label}</span>
                   {m.hint && <span className="block truncate text-[12px] text-stone-500">{m.hint}</span>}
                 </span>
@@ -228,7 +239,7 @@ export default function HomePage() {
                     onClick={() => openCampaign(item.campaign.id)}
                     className="flex min-w-0 flex-1 items-center gap-4 text-left cursor-pointer"
                   >
-                    <Medallion name={item.characterName} size={48} />
+                    <Medallion name={item.characterName} size={48} src={item.characterPortrait} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-display text-[19px] leading-tight text-stone-100">{item.campaign.title}</span>
                       <span className="mt-1 block truncate text-[12.5px] text-stone-400">
@@ -274,6 +285,7 @@ export default function HomePage() {
         onClose={() => setSettingsOpen(false)}
         onSaved={(s) => setSettings(s)}
       />
+      <MobileAccessModal open={mobileOpen} onClose={() => setMobileOpen(false)} />
     </div>
   );
 }

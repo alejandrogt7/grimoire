@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { EB_Garamond, Inter, Spectral } from "next/font/google";
 import "./globals.css";
 
@@ -21,6 +21,14 @@ const spectral = Spectral({
 export const metadata: Metadata = {
   title: "Grimoire",
   description: "Partidas de D&D 5e en solitario con un Master de IA.",
+  appleWebApp: { capable: true, title: "Grimoire", statusBarStyle: "black-translucent" },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#0b0c0e",
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
 };
 
 export default function RootLayout({

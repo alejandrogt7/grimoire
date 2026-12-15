@@ -28,6 +28,7 @@ import {
 import { ABILITY_LABELS, CONDITIONS, SKILLS } from "@/lib/srd5e";
 import { AbilityKey, Character, CharacterGender, Companion, SkillKey } from "@/types/game";
 import { GENDER_OPTIONS } from "@/lib/gender";
+import { PortraitEditor } from "./PortraitEditor";
 
 interface CharacterModalProps {
   open: boolean;
@@ -47,6 +48,10 @@ interface CharacterModalProps {
   onDismissCompanion: (companionId: string) => void;
   onSetGender?: (gender: CharacterGender) => void;
   onInsertAction: (text: string) => void;
+  /** With these the sheet lets you upload or paint the hero's portrait. */
+  campaignId?: string;
+  setting?: string;
+  onPortraitChange?: (url: string | undefined) => void;
 }
 
 const ABILITY_KEYS: AbilityKey[] = ["str", "dex", "con", "int", "wis", "cha"];
@@ -64,6 +69,9 @@ export function CharacterModal({
   onDismissCompanion,
   onSetGender,
   onInsertAction,
+  campaignId,
+  setting = "",
+  onPortraitChange,
 }: CharacterModalProps) {
   useEffect(() => {
     if (!open) return;
@@ -95,6 +103,8 @@ export function CharacterModal({
       >
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-amber-400/20 px-6 py-4">
+          {(() => {
+            const identity = (
           <div>
             <div className="flex items-center gap-2.5">
               <h2 className="font-display text-2xl font-bold text-[#ead3a6]">
@@ -131,6 +141,15 @@ export function CharacterModal({
               </div>
             )}
           </div>
+            );
+            return campaignId && onPortraitChange ? (
+              <PortraitEditor campaignId={campaignId} character={character} setting={setting} onChange={onPortraitChange}>
+                {identity}
+              </PortraitEditor>
+            ) : (
+              identity
+            );
+          })()}
 
           <div className="flex flex-wrap items-center gap-2">
             <span className="brass-pill inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 font-mono text-xs font-bold text-amber-200">

@@ -5,15 +5,17 @@ import { ArrowUpCircle, Backpack, Coins, Shield, Sparkles } from "lucide-react";
 import { CONDITIONS } from "@/lib/srd5e";
 import { Character, Companion, QuestRecord, RollResult, SceneState } from "@/types/game";
 
-/** Round portrait medallion: the initial in a ringed coin (bronze for the hero, green for allies). */
+/** Round portrait medallion: the portrait if there is one, else the initial in a ringed coin (bronze for the hero, green for allies). */
 export function Medallion({
   name,
   size = 44,
   tone = "hero",
+  src,
 }: {
   name: string;
   size?: number;
   tone?: "hero" | "ally" | "foe";
+  src?: string | null;
 }) {
   const palette =
     tone === "ally"
@@ -33,9 +35,15 @@ export function Medallion({
         background: palette.bg,
         border: `1px solid ${palette.border}`,
         boxShadow: `inset 0 0 0 3px #111316, inset 0 0 0 4px ${palette.ring}`,
+        overflow: "hidden",
       }}
     >
-      {name.trim().charAt(0).toUpperCase() || "?"}
+      {src ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={src} alt="" className="h-full w-full object-cover object-top" draggable={false} />
+      ) : (
+        name.trim().charAt(0).toUpperCase() || "?"
+      )}
     </div>
   );
 }
@@ -78,7 +86,7 @@ export function PartyPanel({
         title="Abrir ficha y equipo"
         className="flex w-full items-center gap-3 px-3.5 py-3 text-left transition hover:bg-white/[0.02] cursor-pointer"
       >
-        <Medallion name={character.name} size={46} />
+        <Medallion name={character.name} size={46} src={character.tokenImageUrl} />
         <div className="min-w-0 flex-1">
           <div className="truncate font-display text-[16px] leading-tight text-stone-100">{character.name}</div>
           <div className="mt-0.5 truncate text-[11.5px] text-stone-600">

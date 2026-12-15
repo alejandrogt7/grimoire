@@ -377,6 +377,7 @@ export interface CampaignSummary {
   characterClass: string;
   characterRace: string;
   characterLevel: number;
+  characterPortrait?: string;
   messageCount: number;
 }
 
@@ -398,6 +399,7 @@ export function listCampaigns(): CampaignSummary[] {
     let characterClass = "";
     let characterRace = "";
     let characterLevel = 1;
+    let characterPortrait: string | undefined;
     if (r.char_json) {
       try {
         const ch = JSON.parse(String(r.char_json)) as Character;
@@ -405,6 +407,7 @@ export function listCampaigns(): CampaignSummary[] {
         characterClass = ch.className;
         characterRace = ch.race;
         characterLevel = ch.level;
+        characterPortrait = ch.tokenImageUrl || undefined;
       } catch {
         // ignore malformed json
       }
@@ -415,6 +418,7 @@ export function listCampaigns(): CampaignSummary[] {
       characterClass,
       characterRace,
       characterLevel,
+      characterPortrait,
       messageCount: Number(r.msg_count || 0),
     };
   });
